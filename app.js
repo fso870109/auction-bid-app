@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v128';
+const APP_VERSION = 'v129';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -70,7 +70,12 @@ const ITEM_CANON_V85 = {
   '碗豆-進口豌豆苗': '進口豌豆苗',
   /* v120: 青花筍 is its own 上半場水菜 item now. */
   '青花苔-青花筍': '青花筍',
-  '青花苔 青花筍': '青花筍'
+  '青花苔 青花筍': '青花筍',
+  /* v129: 櫛瓜 / 黃櫛瓜 are 桃農 南瓜-青如意 / 南瓜-黃如意, now their own 下半場 buttons. */
+  '南瓜-青如意': '櫛瓜',
+  '南瓜 青如意': '櫛瓜',
+  '南瓜-黃如意': '黃櫛瓜',
+  '南瓜 黃如意': '黃櫛瓜'
 };
 
 function canonicalItemName(name) {
@@ -105,12 +110,8 @@ function isPromoVariety(crop, variety) {
   ));
 }
 
-const LEGACY_ITEM_DISPLAY = {
-  '茭白筍': '美人腿',
-  '茭白筍-帶殼': '美人腿 帶殼',
-  '茭白筍-去殼': '美人腿 去殼',
-  '茭白筍-進口': '進口美人腿'
-};
+/* v129: 筊白筍 (茭白筍) is a catalog item again, so its names come from the catalog. */
+const LEGACY_ITEM_DISPLAY = {};
 
 /* Everyday names for varieties that stay in a parent sheet (not grid promotions). */
 const EVERYDAY_VARIETY_LABELS = [
@@ -175,6 +176,7 @@ function itemCellName(name) {
 
 function itemIsActive(crop, stored) {
   if (!stored) return false;
+  stored = canonicalItemName(stored);
   if (stored === crop.l || stored === crop.n || (crop.a || []).includes(stored)) return true;
   if (typeof stored === 'string' && stored.startsWith(crop.n + '-')) return true;
   return (crop.s || []).some((v) => v.n === stored || v.l === stored || (v.a || []).includes(stored));
@@ -1467,6 +1469,10 @@ const GOURD_PEEL_CROP = {
   '佛手瓜': 'paleGreen',
   '菜豆': 'green',
   '美人腿': 'cream',
+  '茭白筍': 'cream',
+  '筊白筍': 'cream',
+  '櫛瓜': 'green',
+  '黃櫛瓜': 'yellow',
   '辣椒': 'chili',
   '豌豆': 'green',
   '豌豆苗': 'green',
@@ -1920,6 +1926,7 @@ const BULK_PEEL_CROP = {
   '鴻喜菇': 'tan',
   '濕木耳': 'darkBrown',
   '木耳': 'darkBrown',
+  '黑木耳': 'darkBrown',
   '濕香菇': 'brown',
   '香菇': 'brown',
   '洋菇': 'cream',
@@ -3892,6 +3899,7 @@ function defaultState() {
     itemsMigratedV86: true,
     itemsMigratedV108: true,
     itemsMigratedV120: true,
+    itemsMigratedV129: true,
     dayCutoffHour: DEFAULT_DAY_CUTOFF_HOUR,
     lotsPerMin: DEFAULT_LOTS_PER_MIN,
     lotsPerMinAfternoon: AFTERNOON_LOTS_PER_MIN_DEFAULT,
@@ -4025,6 +4033,9 @@ function loadState() {
     }
     if (!saved.itemsMigratedV120) {
       migrateItemsV120(merged);
+    }
+    if (!saved.itemsMigratedV129) {
+      migrateItemsV129(merged);
     }
     for (const lot of merged.lots) {
       if (!['must', 'watch', 'skip'].includes(lot.priority)) lot.priority = 'watch';
@@ -5716,6 +5727,29 @@ function migrateItemsV120(merged) {
     }
   }
   merged.itemsMigratedV120 = true;
+}
+
+/* v129 (Frank 12/01): 黑木耳, 筊白筍, 櫛瓜, 黃櫛瓜 are separate 下半場瓜果 buttons.
+   黑木耳 = 濕木耳 (was 上半場大宗). Move custom entries, usage counts/log and
+   saved button order from 上半場 to 下半場 (same as v120, other direction).
+   Lots / 備註 / history keep their stored names (濕木耳, 茭白筍-帶殼 ...); those
+   still resolve to the new buttons, nothing is rewritten. */
+const GOURD_V129_NAMES = new Set([
+  '黑木耳', '濕木耳', '木耳', '濕木耳-其他', '濕木耳-盒裝',
+  '筊白筍', '茭白筍', '美人腿', '茭白筍-帶殼', '茭白筍-去殼', '茭白筍-進口', '進口美人腿',
+  '櫛瓜', '綠櫛瓜', '黃櫛瓜'
+]);
+/* 櫛瓜/黃櫛瓜 were already 下半場 (under 南瓜); nothing of theirs sits in 上半場. */
+function migrateItemsV129(merged) {
+  moveCustomsAndCounts(merged, 'morning', 'afternoon', GOURD_V129_NAMES);
+  const order = merged.itemOrderByHalf && merged.itemOrderByHalf.morning;
+  if (order && typeof order === 'object') {
+    for (const group of Object.keys(order)) {
+      if (!Array.isArray(order[group])) continue;
+      order[group] = order[group].filter((n) => !GOURD_V129_NAMES.has(String(n || '').trim()));
+    }
+  }
+  merged.itemsMigratedV129 = true;
 }
 
 function migrateItemsV108(merged) {
