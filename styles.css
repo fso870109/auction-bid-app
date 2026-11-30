@@ -7191,13 +7191,13 @@ html.is-dragging .item-pick {
 }
 
 /* ===== v126 選區 + 英文小代碼 ===== */
-.note-head .num.has-rg-tag { padding-left: 30px; cursor: pointer; white-space: nowrap; }
+.note-head .num.has-rg-tag { padding-left: 34px; cursor: pointer; white-space: nowrap; }
 .note-head .num .zone-tag {
   position: absolute;
   left: 4px;
   top: 4px;
   bottom: 4px;
-  width: 22px;
+  width: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7281,7 +7281,21 @@ html.is-dragging .item-pick {
 .subcode-sheet .letter-pad .key.sc-letter { font-size: clamp(20px, 6vw, 28px); font-weight: 900; }
 .subcode-sheet .letter-pad .key.sc-letters-back { grid-column: span 2; font-size: clamp(15px, 4.4vw, 20px); }
 @media (max-width: 21.25em) {
-  .note-head .num.has-rg-tag { padding-left: 25px; padding-right: 3px; letter-spacing: 0.02em; }
-  .note-head .num .zone-tag { left: 3px; width: 19px; font-size: 12px; border-radius: 6px; }
+  .note-head .num.has-rg-tag { padding-left: 27px; padding-right: 3px; letter-spacing: 0.02em; }
+  .note-head .num .zone-tag { left: 3px; width: 21px; font-size: 12px; border-radius: 6px; }
   .note-head .num .zone-dash { letter-spacing: 0.06em; }
+}
+
+/* v127: 選區 buttons a little wider (Frank) — less gap and less side padding in the sheet. */
+.region-sheet { padding-left: 12px; padding-right: 12px; }
+.region-sheet .zone-grid { gap: 6px; }
+
+.note-head .num { white-space: nowrap; }
+
+/* v127c: 選區/換區 tag a little bigger (Frank: 放大一點點), same place at the left of the number box. */
+.note-head .num.has-rg-tag { padding-left: 42px; }
+.note-head .num .zone-tag { left: 3px; top: 3px; bottom: 3px; width: 35px; font-size: 16px; border-width: 2px; border-radius: 9px; line-height: 1.1; }
+@media (max-width: 21.25em) {
+  .note-head .num.has-rg-tag { padding-left: 33px; }
+  .note-head .num .zone-tag { left: 2px; top: 2px; bottom: 2px; width: 28px; font-size: 14px; border-radius: 7px; }
 }

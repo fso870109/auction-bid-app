@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v126';
+const APP_VERSION = 'v127';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -7486,6 +7486,7 @@ function typeDigit(d) {
    only the last digits are typed: 區 5 + 「7」 = 5007, 「73」 = 5073, 「735」 = 5735.
    Kept per 場次 on this phone only (not synced: each person walks to his own 區). */
 let regionDigits = '';
+const REGION_ONLY_BY_HALF = { afternoon: ['2', '5', '6'] };
 
 function lotRegion(half) {
   const h = half || (state && state.currentHalf);
@@ -7520,7 +7521,11 @@ function regionChoices(half) {
       }
     }
   }
-  const out = [...byDigit.values()].sort((x, y) => Number(x.d) - Number(y.d));
+  let out = [...byDigit.values()].sort((x, y) => Number(x.d) - Number(y.d));
+  /* v127: Frank — 下半場 has no 3 區 / 4 區 on the floor; only these are offered.
+     (台 ranges and 號段防呆 stay as they are; four digits can still be typed with 不選區.) */
+  const only = REGION_ONLY_BY_HALF[h];
+  if (only && out.length) out = out.filter((c) => only.includes(c.d));
   if (out.length) return out;
   /* No 台 ranges set (水果): offer every leading digit. */
   return '123456789'.split('').map((d) => ({ d, lo: null, hi: null, names: [] }));
