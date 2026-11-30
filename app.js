@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v127';
+const APP_VERSION = 'v128';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -8888,7 +8888,9 @@ function measureSegTrack(track) {
   track.querySelectorAll('button').forEach((btn) => {
     if (btn.dataset.v) colors[btn.dataset.v] = getComputedStyle(btn).color;
   });
+  const indEl = track.querySelector('.seg-indicator');
   return {
+    fill: indEl ? getComputedStyle(indEl).backgroundColor : '',
     x: on.offsetLeft,
     y: on.offsetTop,
     w: on.offsetWidth,
@@ -8939,9 +8941,12 @@ function positionSegIndicator(track, from, animate) {
   const ind = track.querySelector('.seg-indicator');
   const to = measureSegTrack(track);
   if (!ind || !to) return;
+  /* v128: the pill takes the color of the picked 美/普/交貨 and fades from the old color. */
+  ind.dataset.v = to.v;
   const canAnim = !!(animate && from && !reducedMotion());
   if (canAnim) {
     ind.style.transition = 'none';
+    if (from.fill) ind.style.backgroundColor = from.fill;
     applySegBox(ind, from);
     track.querySelectorAll('button').forEach((btn) => {
       const prev = from.colors && from.colors[btn.dataset.v];
@@ -8952,7 +8957,8 @@ function positionSegIndicator(track, from, animate) {
     ind.classList.add('is-ready');
     track.classList.add('seg-ready');
     void ind.offsetWidth;
-    ind.style.transition = SEG_EASE;
+    ind.style.transition = SEG_EASE + ', background-color 320ms ease, box-shadow 320ms ease';
+    ind.style.backgroundColor = '';
     applySegBox(ind, to);
     track.querySelectorAll('button').forEach((btn) => {
       btn.style.transition = '';
