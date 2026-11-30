@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v129';
+const APP_VERSION = 'v130';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -764,7 +764,17 @@ function renderItemPicker(half, opts) {
     customs.sort((a, b) => (itemSessionScore(b, h) - itemSessionScore(a, h)) || a.localeCompare(b, 'zh-Hant'));
   }
 
-  const crops = visibleCrops(h, q);
+  let crops = visibleCrops(h, q);
+  const leadGroup = (!inSheet && !String(q || '').trim()) ? itemLeadGroup(h) : '';
+  if (leadGroup) {
+    crops = crops.filter((c) => c.g === leadGroup);
+    customs = customs.filter((n) => { const c = findCrop(n); return c && c.g === leadGroup; });
+  }
+  if (!inSheet) {
+    const key = h + '|' + leadGroup;
+    if (itemPickFilterKey && itemPickFilterKey !== key) resetItemPickScroll = true;
+    itemPickFilterKey = key;
+  }
   const parts = [];
   if (customs.length) {
     parts.push('<div class="item-group-h">自己輸入</div>');
@@ -6124,6 +6134,21 @@ function itemCountsOf(half) {
     state.itemCountsByHalf[h] = {};
   }
   return state.itemCountsByHalf[h];
+}
+
+/* v130 (Frank 12/01): 上半場 抄號 list shows one 類別 by the 貨號's first digit:
+   1 → 大宗 only, 3 → 水菜 only (3001–3499 第二台・水菜 and 3500–3999 第三台 alike,
+   same as 號碼防呆, which treats every 3 開頭 as 水菜). The digit comes from the
+   picked 區, else the first typed digit. No 區 and nothing typed → full list.
+   Search and the lot sheet picker always list everything. */
+const MORNING_LEAD_GROUP = { '1': '大宗', '3': '水菜' };
+let itemPickFilterKey = '';
+
+function itemLeadGroup(half) {
+  if (half !== 'morning') return '';
+  const typed = rangeMode ? String(rangeStart || '') : String(draftNum || '');
+  const lead = typed.charAt(0) || lotRegion(half);
+  return MORNING_LEAD_GROUP[lead] || '';
 }
 
 function itemPreferGroup(half) {
