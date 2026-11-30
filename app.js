@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v130';
+const APP_VERSION = 'v131';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -2820,9 +2820,9 @@ function renderPlanGrid() {
       const badge = n > 0 ? { cls: ' has-plan-qty', html: `<span class="plan-grid-badge">×${n}</span>` } : planCountBadge(crop.l);
       const main = `<button type="button" class="item-btn${badge.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(crop.l)}">${escapeHtml(crop.l)}${badge.html}</button>`;
       if (needsSize) {
-        parts.push(`<div class="plan-item-cell">${main}<button type="button" class="plan-var-nudge" data-act="plan-open-size" data-crop="${escapeHtml(crop.n)}" aria-label="${escapeHtml(crop.l)} 大小">▾</button></div>`);
+        parts.push(`<div class="plan-item-cell">${main}<button type="button" class="plan-var-nudge" data-act="plan-open-size" data-crop="${escapeHtml(crop.n)}" aria-label="${escapeHtml(crop.l)} 大小"><span class="var-hit">▾</span></button></div>`);
       } else if (hasVars) {
-        parts.push(`<div class="plan-item-cell">${main}<button type="button" class="plan-var-nudge" data-act="plan-open-vars" data-crop="${escapeHtml(crop.n)}" aria-label="${escapeHtml(crop.l)} 品種">▾</button></div>`);
+        parts.push(`<div class="plan-item-cell">${main}<button type="button" class="plan-var-nudge" data-act="plan-open-vars" data-crop="${escapeHtml(crop.n)}" aria-label="${escapeHtml(crop.l)} 品種"><span class="var-hit">▾</span></button></div>`);
       } else {
         parts.push(main);
       }
@@ -10799,7 +10799,10 @@ function onClick(e) {
       }
       const crop = findCrop(btn.dataset.crop, state.currentHalf) || findCrop(btn.dataset.crop);
       if (!crop) break;
-      if (!shouldOpenVariants(crop, itemQuery)) {
+      /* v131 (Frank 12/01): tapping the item always picks it (= 不指定品種). Only a
+         tap right on the small ▾ opens 細項, so the sheet no longer pops up by accident. */
+      const onCue = !!(t && t.closest && t.closest('.var-n'));
+      if (!onCue || !shouldOpenVariants(crop, itemQuery)) {
         variantPick = null;
         const only = (crop.s || []).find((v) => !v.imp && v.l !== '其他' && v.n !== crop.n);
         const name = crop.l;

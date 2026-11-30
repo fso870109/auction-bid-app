@@ -7323,3 +7323,8 @@ html.is-dragging .item-pick {
 .prio-toggle.seg-ready button.on.prio-must { color: #1a0a00; }
 .prio-toggle.seg-ready button.on.prio-watch { color: #111; }
 .prio-toggle.seg-ready button.on.prio-skip { color: #fff; }
+
+/* v131: 細項 opens only from a tap right on the ▾ glyph. The corner chip in the
+   備註 picker keeps its look, but taps on the rest of it fall through to the item. */
+.plan-var-nudge { pointer-events: none; }
+.plan-var-nudge .var-hit { pointer-events: auto; }
