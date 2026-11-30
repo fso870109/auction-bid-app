@@ -7064,3 +7064,224 @@ html.is-dragging .item-pick {
 @media (max-height: 700px) {
   .plan-addpur-seg button { min-height: 28px; }
 }
+
+/* v125: 選品項 item buttons: shorter (48 → 44px) with a larger name (16–17 → 17–19px; 17px only on the narrowest screens so the ▾ corner does not cover names).
+   Height comes from trimmed padding and a tighter line-height, so two-line names
+   still fit in 44px. Picker only (.plan-add); the 抄號 grid is unchanged. */
+.plan-add .plan-grid-list .item-btn,
+.plan-add .plan-item-cell,
+.plan-add .plan-item-cell .item-btn {
+  min-height: 44px;
+}
+.plan-add .plan-grid-list .item-btn {
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: clamp(17px, 5vw, 19px);
+  line-height: 1.05;
+}
+.plan-add .plan-grid-list .item-btn.has-plan-qty { padding-top: 0; }
+
+/* v125b: shorter 選品項 frame so the 備註 list above stays visible.
+   Tighter padding/margins, switch never wraps into its own line, panel capped lower.
+   Item names, switch text and tab text keep their sizes. */
+.plan-add { padding: 5px 12px 4px; max-height: 40dvh; }
+/* v125c: panel is capped at 40% of the screen; the grid may shrink to one row and scrolls. */
+.plan-add .item-pick.plan-grid-list,
+.plan-add .plan-grid-list { min-height: 44px; }
+.plan-add .plan-target-row { margin-bottom: 4px; flex-wrap: nowrap; }
+.plan-add .plan-target-row .plan-target-seg { flex: 1 1 auto; min-width: 0; }
+.plan-add .plan-addpur-seg { flex: 1 1 auto; min-width: 0; }
+.plan-add .plan-addpur-seg button { min-width: 0; padding: 0 6px; }
+.plan-add .plan-grid-tabs { margin-bottom: 4px; }
+.plan-add .plan-input-wrap { margin-top: 4px; }
+.plan-add input { min-height: 40px; }
+@media (max-width: 379px) {
+  /* Narrow (incl. large font): drop the small 「加到」 label so 今日／明日 and 交貨／零賣 share one line. */
+  .plan-add .plan-target-lbl { display: none; }
+  .plan-add .plan-target-seg { grid-template-columns: 1fr 1fr; }
+}
+
+/* v125c narrow phones (also big system font, since em follows the font setting):
+   slimmer picker buttons and two-line 備註 rows instead of one character per line. */
+@media (max-width: 379px) {
+  .plan-add .plan-grid-list .item-btn,
+  .plan-add .plan-item-cell,
+  .plan-add .plan-item-cell .item-btn { min-height: 40px; }
+  .plan-add input { min-height: 38px; }
+}
+@media (max-width: 19em) {
+  /* Line 1: ☐ name (+ 還差). Line 2: 交貨/零賣 at the left, 件數 buttons on the right. */
+  .plan-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "chk main main" "pur pur qty";
+    column-gap: 8px;
+    row-gap: 4px;
+    align-items: center;
+    min-height: 0;
+    padding: 6px 0;
+  }
+  .plan-row > .plan-check { grid-area: chk; align-self: center; justify-self: start; }
+  .plan-row > .plan-main,
+  .plan-screen .plan-row > .plan-main { grid-area: main; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: baseline; gap: 8px; min-width: 0; }
+  .plan-row .plan-text { flex: 1 1 auto; min-width: 0; } /* long names wrap to a 2nd line, never cut */
+  .plan-row .plan-meta,
+  .plan-screen .plan-row .plan-meta { flex: 0 0 auto; width: auto; margin: 0; white-space: nowrap; }
+  .plan-row > .plan-purpose { grid-area: pur; justify-self: start; }
+  .plan-row > .plan-qty-step,
+  .plan-row > .plan-qty-read { grid-area: qty; justify-self: end; }
+}
+
+/* v125e: keep item names clear of the small ▾ corner button. */
+.plan-add .plan-item-cell .item-btn { padding-right: 10px; }
+
+/* v125e: small phones (~320–340px wide, or big system font): one step smaller text and
+   tighter spacing on the 備註 screen and its 選品項 picker, as Frank asked.
+   Wider phones keep the v125c sizes. 抄號 / 拍賣中 are not touched. */
+@media (max-width: 21.25em) {
+  .plan-screen .plan-bar { padding: 4px 8px; min-height: 0; }
+  .plan-screen .plan-bar h1 { font-size: 19px; }
+  .plan-screen .plan-back,
+  .plan-screen .plan-bar-link { min-height: 38px; font-size: 15px; }
+  .plan-screen .plan-body { padding-top: 4px; }
+  .plan-screen .plan-sec h2,
+  .plan-screen .plan-sec-head h2,
+  .plan-screen .plan-sec h2.plan-target { font-size: 19px; min-height: 0; }
+  .plan-screen .plan-sec h2 span { font-size: 13px; padding: 0 7px; }
+  .plan-screen .plan-sec-head { margin-bottom: 2px; }
+  .plan-screen .plan-clear-btn { min-height: 34px; font-size: 15px; padding: 0 10px; }
+  .plan-screen .plan-hint { font-size: 15px; margin-bottom: 4px; }
+  .plan-group { margin: 2px 0 8px; }
+  .plan-group-head { font-size: 18px; padding: 2px 0 2px 10px; margin: 4px 0 0; border-left-width: 5px; }
+  .plan-group-head span { font-size: 13px; padding: 0 7px; }
+  .plan-group-empty { font-size: 15px; padding: 4px 0 2px 16px; }
+  .plan-screen .plan-row { padding: 4px 0; gap: 6px; column-gap: 6px; }
+  .plan-screen .plan-check { width: 30px; height: 30px; font-size: 16px; border-radius: 8px; }
+  .plan-screen .plan-text { font-size: 17px; line-height: 1.25; }
+  .plan-screen .plan-remain { font-size: 13px; }
+  .plan-screen .plan-purpose { min-width: 44px; width: auto; height: 34px; min-height: 34px; padding: 0 6px; font-size: 15px; border-radius: 8px; }
+  .plan-screen .plan-qty-step { height: 34px; min-height: 34px; max-height: 34px; border-radius: 10px; }
+  .plan-screen .plan-qty-minus,
+  .plan-screen .plan-qty-plus { flex: 0 0 34px; width: 34px; min-width: 34px; max-width: 34px; height: 34px; min-height: 34px; max-height: 34px; font-size: 20px; }
+  .plan-screen .plan-qty-num,
+  .plan-screen .plan-qty-read { min-width: 40px; height: 34px; min-height: 34px; max-height: 34px; font-size: 16px; }
+  .plan-screen .plan-qty-num span,
+  .plan-screen .plan-qty-read span { font-size: 12px; }
+
+  .plan-screen .plan-add { padding: 4px 10px 3px; }
+  .plan-screen .plan-add .plan-target-row { margin-bottom: 3px; gap: 4px; }
+  .plan-screen .plan-add .plan-target-seg,
+  .plan-screen .plan-add .plan-target-seg button { min-height: 32px; font-size: 14px; }
+  .plan-screen .plan-addpur-seg { padding: 2px; gap: 2px; }
+  .plan-screen .plan-addpur-seg button { min-height: 26px; font-size: 15px; }
+  .plan-screen .plan-add .plan-grid-tabs { margin-bottom: 3px; }
+  .plan-screen .plan-add .plan-grid-tab { min-height: 28px; font-size: 13px; }
+  .plan-screen .plan-add .plan-grid-list .item-btn,
+  .plan-screen .plan-add .plan-item-cell,
+  .plan-screen .plan-add .plan-item-cell .item-btn { min-height: 36px; }
+  .plan-screen .plan-add .plan-grid-list .item-btn { font-size: 16px; line-height: 1.05; }
+  .plan-screen .plan-add .plan-var-nudge { width: 18px; height: 18px; font-size: 10px; }
+  .plan-screen .plan-add .plan-item-cell .item-btn { padding-left: 2px; padding-right: 14px; }
+  .plan-screen .plan-add .plan-input-wrap { margin-top: 3px; }
+  .plan-screen .plan-add #plan-input { min-height: 34px; height: 34px; padding: 4px 10px; font-size: 16px; }
+  .plan-screen .plan-footer { padding-top: 4px; padding-bottom: calc(8px + var(--safe-b)); }
+  .plan-screen .plan-footer .plan-grid-toggle { min-height: 42px; font-size: 17px; }
+  /* Floor for ~320px phones: never shorter than the controls + 2 full item rows (else 40%). */
+  .plan-screen .plan-add { min-height: min(190px, 60dvh); }
+}
+
+/* ===== v126 選區 + 英文小代碼 ===== */
+.note-head .num.has-rg-tag { padding-left: 30px; cursor: pointer; white-space: nowrap; }
+.note-head .num .zone-tag {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: rgba(245, 197, 24, 0.16);
+  border: 1px solid rgba(245, 197, 24, 0.4);
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: 0;
+  word-break: break-all;
+  text-align: center;
+  white-space: normal;
+}
+.note-head .num.region-on .zone-tag { background: var(--yellow); color: #111; border-color: var(--yellow); }
+.note-head .num .zone-pre {
+  display: inline;
+  padding: 0 0.08em;
+  margin-right: 0.04em;
+  border-radius: 8px;
+  background: var(--yellow);
+  color: #111;
+}
+.note-head .num .zone-pad { color: #8c8c8c; }
+.note-head .num .zone-typed { color: var(--yellow); }
+.note-head .num .zone-dash { color: #b0b0b0; letter-spacing: 0.14em; font-size: 0.8em; margin-left: 0.12em; }
+.note-screen .key.key-ok {
+  background: var(--gloss-yellow);
+  color: #111;
+  border-color: #ffe500;
+  font-size: clamp(13px, 4.6vw, 24px);
+  font-weight: 900;
+  white-space: nowrap;
+  padding: 0;
+}
+.region-sheet { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.region-sheet p { margin-bottom: 8px; }
+.region-sheet .zone-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0 8px;
+}
+.region-sheet .zone-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 60px;
+  padding: 5px 4px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--gloss-dark);
+  color: #f0ead8;
+}
+.region-sheet .zone-choice-d { font-size: clamp(22px, 7vw, 28px); font-weight: 900; line-height: 1.25; }
+.region-sheet .zone-choice-sub { font-size: 14px; font-weight: 700; line-height: 1.25; color: #cfc8b4; text-align: center; }
+.region-sheet .zone-choice.on { background: var(--gloss-yellow); color: #111; border-color: #ffe500; }
+.region-sheet .zone-choice.on .zone-choice-sub { color: #2a2a2a; }
+.region-sheet .zone-none { width: 100%; min-height: 50px; font-size: clamp(15px, 5vw, 18px); white-space: nowrap; padding: 0 6px; font-weight: 800; margin: 0; }
+.region-sheet .zone-none.on { box-shadow: inset 0 0 0 2px var(--yellow); }
+.subcode-sheet .key.sc-letters-key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.1;
+  color: var(--gold);
+}
+.subcode-sheet .key.sc-letters-key small { font-size: 0.8em; font-weight: 800; letter-spacing: 0.02em; }
+/* A–Z: 7 across, 4 rows, the same height as the number keys so the sheet does not grow. */
+.subcode-sheet .letter-pad {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.subcode-sheet .letter-pad .key { min-width: 0; padding: 0; letter-spacing: 0; }
+.subcode-sheet .letter-pad .key.sc-letter { font-size: clamp(20px, 6vw, 28px); font-weight: 900; }
+.subcode-sheet .letter-pad .key.sc-letters-back { grid-column: span 2; font-size: clamp(15px, 4.4vw, 20px); }
+@media (max-width: 21.25em) {
+  .note-head .num.has-rg-tag { padding-left: 25px; padding-right: 3px; letter-spacing: 0.02em; }
+  .note-head .num .zone-tag { left: 3px; width: 19px; font-size: 12px; border-radius: 6px; }
+  .note-head .num .zone-dash { letter-spacing: 0.06em; }
+}

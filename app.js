@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v124';
+const APP_VERSION = 'v126';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -3854,6 +3854,7 @@ function defaultState() {
     thumbHand: 'left',
     alertGap: 3,
     autoSave4: true,
+    lotRegionByHalf: {},
     currentHalf: 'fruit',
     tab: 'note',
     machines,
@@ -4028,8 +4029,7 @@ function loadState() {
     for (const lot of merged.lots) {
       if (!['must', 'watch', 'skip'].includes(lot.priority)) lot.priority = 'watch';
       if (lot.subCode != null) {
-        const c = String(lot.subCode).replace(/\D/g, '').slice(0, 3);
-        lot.subCode = c;
+        lot.subCode = normSubCode(lot.subCode);
       }
       if (lot.item && itemNeedsSize(lot.item)) {
         lot.size = normalizeSize(lot.size, lot.item);
@@ -5278,9 +5278,16 @@ function recentLots() {
     .slice(0, 8);
 }
 
+/* v126: 小代碼 (供應商代號) is 3 characters; the FIRST one may be an English letter (A–Z),
+   the rest are digits, e.g. 123 or A12. Always uppercase. */
+function normSubCode(v) {
+  const s = String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const first = /^[A-Z]/.test(s) ? s[0] : '';
+  return (first + s.slice(first ? 1 : 0).replace(/\D/g, '')).slice(0, 3);
+}
+
 function lotSubCode(lot) {
-  const s = String(lot && lot.subCode != null ? lot.subCode : '').replace(/\D/g, '').slice(0, 3);
-  return s;
+  return normSubCode(lot && lot.subCode != null ? lot.subCode : '');
 }
 
 function lotLabel(lot) {
@@ -5326,8 +5333,11 @@ function typeSubCodeDigit(d) {
   if (!modal || modal.type !== 'subcode') return;
   let v = String(modal.value || '');
   if (v.length >= 3) v = '';
-  v = (v + String(d)).replace(/\D/g, '').slice(0, 3);
+  const letter = /^[A-Za-z]$/.test(String(d));
+  if (letter && v.length) return; /* a letter only as the first character */
+  v = normSubCode(v + String(d));
   modal.value = v;
+  modal.letters = false;
   if (v.length === 3) {
     setLotSubCode(modal.id, v);
     return;
@@ -5350,7 +5360,7 @@ function clearSubCodeDraft() {
 function setLotSubCode(id, code) {
   const lot = state.lots.find((l) => l.id === id);
   if (!lot) return;
-  const next = String(code || '').replace(/\D/g, '').slice(0, 3);
+  const next = normSubCode(code);
   const prev = lotSubCode(lot);
   if (next === prev) {
     modal = null;
@@ -7445,6 +7455,11 @@ function typeDigit(d) {
     typeRangeDigit(d);
     return;
   }
+  const reg = lotRegion();
+  if (reg) {
+    typeRegionDigit(reg, d);
+    return;
+  }
   if (draftNum.length >= 4) return;
   const startingFresh = draftNum.length === 0;
   draftNum += d;
@@ -7463,6 +7478,133 @@ function typeDigit(d) {
     return;
   }
   refreshNoteHead();
+}
+
+/* ---------- v126 選區 ----------
+   Lot numbers are 4 digits and the first digit tells the area (區) of the floor:
+   大宗 1xxx, 水菜 3xxx, 瓜果 2xxx–6xxx (see the 台 ranges). Pick the 區 once; after that
+   only the last digits are typed: 區 5 + 「7」 = 5007, 「73」 = 5073, 「735」 = 5735.
+   Kept per 場次 on this phone only (not synced: each person walks to his own 區). */
+let regionDigits = '';
+
+function lotRegion(half) {
+  const h = half || (state && state.currentHalf);
+  const map = state && state.lotRegionByHalf;
+  const r = map && typeof map === 'object' ? String(map[h] == null ? '' : map[h]) : '';
+  return /^[0-9]$/.test(r) ? r : '';
+}
+
+function regionNumber(prefix, digits) {
+  return String(prefix) + String(digits || '').padStart(3, '0');
+}
+
+function regionChoices(half) {
+  const h = half || state.currentHalf;
+  const list = (state.machines && state.machines[h]) || [];
+  const byDigit = new Map();
+  for (const m of list) {
+    for (const r of (m.ranges || [])) {
+      if (!r || r.start == null) continue;
+      const a = Number(r.start);
+      const b = r.end == null ? a : Number(r.end);
+      if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || a > 9999) continue;
+      for (let d = Math.floor(a / 1000); d <= Math.min(9, Math.floor(b / 1000)); d++) {
+        const lo = Math.max(a, d * 1000);
+        const hi = Math.min(b, d * 1000 + 999);
+        const e = byDigit.get(d) || { d: String(d), lo, hi, names: [] };
+        e.lo = Math.min(e.lo, lo);
+        e.hi = Math.max(e.hi, hi);
+        const head = (String(m.name || '').match(/^第[一二三四五]台/) || [m.name])[0];
+        if (!e.names.includes(head)) e.names.push(head);
+        byDigit.set(d, e);
+      }
+    }
+  }
+  const out = [...byDigit.values()].sort((x, y) => Number(x.d) - Number(y.d));
+  if (out.length) return out;
+  /* No 台 ranges set (水果): offer every leading digit. */
+  return '123456789'.split('').map((d) => ({ d, lo: null, hi: null, names: [] }));
+}
+
+function openRegionPicker() {
+  if (rangeMode) return;
+  modal = { type: 'lot-region', half: state.currentHalf };
+  buzz(10);
+  render();
+}
+
+function setLotRegion(d) {
+  const half = (modal && modal.half) || state.currentHalf;
+  const v = /^[0-9]$/.test(String(d)) ? String(d) : '';
+  if (!state.lotRegionByHalf || typeof state.lotRegionByHalf !== 'object') state.lotRegionByHalf = {};
+  state.lotRegionByHalf[half] = v;
+  regionDigits = '';
+  draftNum = '';
+  draftMachineId = '';
+  showMachinePicker = false;
+  dupFlash = false;
+  modal = null;
+  saveState();
+  buzz(20);
+  toast(v ? `已選 ${v} 區：打 7 按確認＝${regionNumber(v, '7')}` : '不選區：四碼自己打');
+  render();
+}
+
+function typeRegionDigit(reg, d) {
+  if (!draftNum) regionDigits = '';
+  if (regionDigits.length >= 3) return;
+  const startingFresh = regionDigits.length === 0;
+  regionDigits += String(d);
+  draftNum = regionNumber(reg, regionDigits);
+  showMachinePicker = false;
+  dupFlash = false;
+  if (startingFresh && !itemLocked) {
+    draftItem = '';
+    draftSize = '';
+    if (itemTargetAuto) {
+      itemTargetId = null;
+      itemTargetAuto = false;
+    }
+  }
+  if (state.autoSave4 && regionDigits.length === 3) {
+    saveLot({ fromAuto: true });
+    return;
+  }
+  refreshNoteHead();
+}
+
+function noteNumHtml(num) {
+  const reg = lotRegion();
+  const tag = `<span class="zone-tag" aria-hidden="true">${reg ? '換區' : '選區'}</span>`;
+  if (!reg) return tag + (num ? escapeHtml(num) : '- - - -');
+  const typed = num && regionDigits && draftNum === num ? regionDigits : '';
+  if (!num) return `${tag}<span class="zone-pre">${reg}</span><span class="zone-dash">- - -</span>`;
+  if (!typed) return tag + escapeHtml(num);
+  const pad = String(num).slice(1, 4 - typed.length);
+  return `${tag}<span class="zone-pre">${reg}</span>${pad ? `<span class="zone-pad">${pad}</span>` : ''}<span class="zone-typed">${escapeHtml(typed)}</span>`;
+}
+
+function regionModalHtml() {
+  const half = modal.half || state.currentHalf;
+  const cur = lotRegion(half);
+  const btns = regionChoices(half).map((c) => {
+    const span = c.lo != null ? `${String(c.lo).padStart(4, '0')}–${String(c.hi).padStart(4, '0')}` : `${c.d}001–${c.d}999`;
+    /* 第一台、第二台 → 第一、二台 */
+    const nums = c.names.map((n) => (String(n).match(/^第([一二三四五])台$/) || [])[1]);
+    const who = !c.names.length ? '' : (nums.every(Boolean) ? `第${nums.join('、')}台` : c.names.join('、'));
+    return `<button type="button" class="zone-choice${cur === c.d ? ' on' : ''}" data-act="region-set" data-v="${c.d}">
+        <span class="zone-choice-d">${c.d} 區</span><span class="zone-choice-sub">${escapeHtml(span)}</span>${who ? `<span class="zone-choice-sub">${escapeHtml(who)}</span>` : ''}
+      </button>`;
+  }).join('');
+  return `<div class="overlay" data-act="modal-cancel">
+      <div class="sheet region-sheet hand-${thumbHand()}" data-stop="1">
+        <h3>選區（${escapeHtml(halfLabel(half))}）</h3>
+        <p>選好後只打後面的號碼，再按「確認」。例：5 區打 7 ＝ 5007</p>
+        <button type="button" class="btn zone-none${cur ? '' : ' on'}" data-act="region-set" data-v="">不選區（四碼自己打）</button>
+        <div class="zone-grid">${btns}</div>
+        <div class="sheet-actions"><button type="button" class="btn" data-act="modal-cancel">取消</button></div>
+      </div>
+    </div>`;
 }
 
 function typeRangeDigit(d) {
@@ -7484,7 +7626,14 @@ function backspace() {
     render();
     return;
   }
-  draftNum = draftNum.slice(0, -1);
+  const reg = lotRegion();
+  if (reg && draftNum && regionDigits) {
+    regionDigits = regionDigits.slice(0, -1);
+    draftNum = regionDigits ? regionNumber(reg, regionDigits) : '';
+  } else {
+    regionDigits = '';
+    draftNum = draftNum.slice(0, -1);
+  }
   showMachinePicker = false;
   dupFlash = false;
   draftMachineId = '';
@@ -7500,6 +7649,7 @@ function clearDraft() {
     return;
   }
   draftNum = '';
+  regionDigits = '';
   draftNote = '';
   draftMachineId = '';
   showMachinePicker = false;
@@ -7578,6 +7728,7 @@ function commitLot(num, machineId, half) {
   const lockedName = draftItem;
   const lockedSize = draftSize;
   draftNum = '';
+  regionDigits = '';
   draftNote = '';
   draftMachineId = '';
   draftShowNote = false;
@@ -9544,9 +9695,11 @@ function renderNote() {
   const itemPick = renderItemPicker(state.currentHalf, { active: activeItem, hint: itemHint });
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', 'C'];
+  const regionOn = !!lotRegion() && !rangeMode;
   const keypad = keys
     .map((k) => {
       if (k === '⌫') return `<button type="button" class="key muted" data-act="back">⌫</button>`;
+      if (k === 'C' && regionOn) return `<button type="button" class="key key-ok" data-act="save">確認</button>`;
       if (k === 'C') return `<button type="button" class="key muted" data-act="clear">清除</button>`;
       return `<button type="button" class="key" data-act="digit" data-v="${k}">${k}</button>`;
     })
@@ -9597,7 +9750,7 @@ function renderNote() {
         <button type="button" class="btn primary range-ok" data-act="range-ok"${rangeReady() ? '' : ' disabled'}>${escapeHtml(rangeOkLabel)}</button>
       </div>`
     : `<div class="note-head">
-        <div class="num${num ? '' : ' empty'}${dupFlash ? ' dup-flash' : ''}">${num ? escapeHtml(num) : '- - - -'}</div>
+        <div class="num has-rg-tag${num ? '' : ' empty'}${lotRegion() ? ' region-on' : ''}${dupFlash ? ' dup-flash' : ''}" data-act="region-open" role="button" aria-label="${lotRegion() ? '已選 ' + lotRegion() + ' 區，點這裡換區' : '點這裡選區'}">${noteNumHtml(num)}</div>
         <div class="${chipClass}" title="${escapeHtml(machineHintFull || machineHint)}" aria-label="${escapeHtml(machineHintFull || machineHint)}">${iconSvg('target')}<span class="machine-chip-txt">${escapeHtml(machineHint)}</span></div>
       </div>`;
 
@@ -10295,6 +10448,7 @@ function renderModal() {
     modal = null;
     return '';
   }
+  if (modal.type === 'lot-region') return regionModalHtml();
   if (modal.type === 'subcode') {
     const lot = state.lots.find((l) => l.id === modal.id);
     if (!lot) return '';
@@ -10304,6 +10458,8 @@ function renderModal() {
     const keypad = keys
       .map((k) => {
         if (k === '⌫') return `<button type="button" class="key muted" data-act="sc-back">⌫</button>`;
+        /* v126: with nothing typed yet, 清除 has nothing to clear, so that key opens the A–Z letters. */
+        if (k === 'C' && !val) return `<button type="button" class="key muted sc-letters-key" data-act="sc-letters" aria-label="第一碼是英文字母">英文<small>A–Z</small></button>`;
         if (k === 'C') return `<button type="button" class="key muted" data-act="sc-clear">清除</button>`;
         return `<button type="button" class="key" data-act="sc-digit" data-v="${k}">${k}</button>`;
       })
@@ -10311,13 +10467,18 @@ function renderModal() {
     const erase = existing
       ? `<button type="button" class="btn" data-act="sc-erase" data-id="${escapeHtml(lot.id)}">清除小代碼</button>`
       : '';
+    /* v126: the first character may be an English letter. */
+    const lettersOn = !!modal.letters && !val;
+    const letterPad = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
+      .map((c) => `<button type="button" class="key sc-letter" data-act="sc-digit" data-v="${c}">${c}</button>`)
+      .join('') + '<button type="button" class="key muted sc-letters-back" data-act="sc-letters">數字</button>';
     return `<div class="overlay" data-act="modal-cancel">
       <div class="sheet subcode-sheet hand-${thumbHand()}" data-stop="1">
         <h3>小代碼</h3>
         <p>${escapeHtml(String(lot.number))}${lot.item ? '　' + escapeHtml(itemDisplayName(lot.item)) : ''}　${escapeHtml(machineNameOf(lot))}</p>
         <div class="lot-display"><div class="num${val ? '' : ' empty'}">${val ? escapeHtml(val) : '---'}</div></div>
-        <p class="empty-hint">輸入三碼就會存下，不必再按確定。</p>
-        <div class="keypad">${keypad}</div>
+        <p class="empty-hint">${lettersOn ? '先選英文字母，再打數字。' : '打三碼就存下，英文先按「英文」。'}</p>
+        ${lettersOn ? `<div class="letter-pad">${letterPad}</div>` : `<div class="keypad">${keypad}</div>`}
         <div class="sheet-actions">${erase}<button type="button" class="btn" data-act="modal-cancel">取消</button></div>
       </div>
     </div>`;
@@ -10499,6 +10660,12 @@ function onClick(e) {
       break;
     case 'back':
       backspace();
+      break;
+    case 'region-open':
+      openRegionPicker();
+      break;
+    case 'region-set':
+      setLotRegion(v);
       break;
     case 'clear':
       clearDraft();
@@ -10909,6 +11076,13 @@ function onClick(e) {
       break;
     case 'sc-clear':
       clearSubCodeDraft();
+      break;
+    case 'sc-letters':
+      if (modal && modal.type === 'subcode' && !modal.value) {
+        modal.letters = !modal.letters;
+        buzz(8);
+        render();
+      }
       break;
     case 'sc-erase':
       eraseLotSubCode(btn.dataset.id || (modal && modal.id));
