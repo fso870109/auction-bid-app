@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v134';
+const APP_VERSION = 'v135';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -3098,14 +3098,21 @@ function planWonCount(plan) {
   return planWonPieces(plan, assignWonToPlans());
 }
 
+/* v135 (Frank 12/01): 備註 − at 1 件 = delete the row (same as 刪除這一列, incl. its undo).
+   The rows below then move up; for a short moment further −/＋ taps are ignored so a
+   quick second tap cannot hit the row that slid into place. */
+const PLAN_MINUS_GUARD_MS = 600;
+let planMinusGuardUntil = 0;
+function planQtyTapBlocked() {
+  return Date.now() < planMinusGuardUntil;
+}
 function bumpPlanQty(id, delta) {
   const item = (state.planItems || []).find((p) => p.id === id);
   if (!item) return;
-  const snap = snapshotPlanItems();
   const next = planQtyOf(item) + (Number(delta) || 0);
   if (next <= 0) {
-    toast('要刪掉請把件數改成 0，或到件數裡按刪除這一列');
-    buzz(24);
+    planMinusGuardUntil = Date.now() + PLAN_MINUS_GUARD_MS;
+    deletePlanItem(id);
     return;
   }
   item.qty = Math.min(99, next);
@@ -11112,9 +11119,11 @@ function onClick(e) {
       bumpDraftQty(-1);
       break;
     case 'plan-item-qty-inc':
+      if (planQtyTapBlocked()) break;
       bumpPlanQty(btn.dataset.id, 1);
       break;
     case 'plan-item-qty-dec':
+      if (planQtyTapBlocked()) break;
       bumpPlanQty(btn.dataset.id, -1);
       break;
     case 'set-draft-size':
