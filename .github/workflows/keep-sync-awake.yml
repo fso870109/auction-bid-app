@@ -1,13 +1,17 @@
-# Keep the free Render sync server (auction-bid-sync) awake for early-morning auctions.
-# Runs every 10 minutes 00:00–05:50 Asia/Taipei (= 16:00–21:50 UTC; Taipei is UTC+8, no DST).
-# Render free web services sleep after 15 minutes idle, so a 10-minute ping keeps it up until ~06:05.
+# Keep the free Render sync server (auction-bid-sync) awake for the early-morning auctions.
+# Pings every 10 minutes Tue–Sun 01:30–07:00 Asia/Taipei (Taipei is UTC+8, no DST).
+# GitHub cron runs in UTC, so that is Mon–Sat 17:30–23:00 UTC (the previous UTC day).
+# Taipei Monday mornings (= UTC Sunday evening) are NOT pinged.
+# Render free web services sleep after 15 minutes idle, so the last ping keeps it up until ~07:15.
 # GET /health only returns {"ok":true,...}; it reads/writes nothing.
 # To turn off: delete this file, or GitHub → Actions → "Keep sync server awake" → ⋯ → Disable workflow.
 name: Keep sync server awake
 
 on:
   schedule:
-    - cron: '*/10 16-21 * * *'
+    - cron: '30-59/10 17 * * 1-6'   # 01:30, 01:40, 01:50 Taipei (Tue–Sun)
+    - cron: '*/10 18-22 * * 1-6'     # 02:00 … 06:50 Taipei (Tue–Sun)
+    - cron: '0 23 * * 1-6'           # 07:00 Taipei (Tue–Sun)
   workflow_dispatch:
 
 permissions: {}
