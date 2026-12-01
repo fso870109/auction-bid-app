@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v132';
+const APP_VERSION = 'v133';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -10851,9 +10851,10 @@ function onClick(e) {
       }
       const crop = findCrop(btn.dataset.crop, state.currentHalf) || findCrop(btn.dataset.crop);
       if (!crop) break;
-      /* v131 (Frank 12/01): tapping the item always picks it (= 不指定品種). Only a
-         tap right on the small ▾ opens 細項, so the sheet no longer pops up by accident. */
-      const onCue = !!(t && t.closest && t.closest('.var-n'));
+      /* v133 (Frank 12/01): in the 抄號 picker a tap always picks the item (= 不指定品種),
+         the ▾ too; 細項 opens only after a short hold (see onPressStart/onPressEnd).
+         Other pickers (改品項 sheet) keep v131: only a tap right on the ▾ opens 細項. */
+      const onCue = !isCopyPickerBtn(btn) && !!(t && t.closest && t.closest('.var-n'));
       if (!onCue || !shouldOpenVariants(crop, itemQuery)) {
         variantPick = null;
         const only = (crop.s || []).find((v) => !v.imp && v.l !== '其他' && v.n !== crop.n);
@@ -11761,6 +11762,7 @@ function clearPressTimers() {
 }
 
 function cancelPress() {
+  if (pressOrigin?.varArmed) disarmVarHold();
   if (pressOrigin?.cell) pressOrigin.cell.classList.remove('armed');
   if (pressOrigin?.recent) pressOrigin.recent.classList.remove('armed');
   if (pressOrigin?.holdBtn) pressOrigin.holdBtn.classList.remove('holding');
@@ -11826,6 +11828,34 @@ function maybeCapture(el) {
   return null;
 }
 
+
+/* v133: hold an item that has 細項 for ITEM_HOLD_MS → it lights up (and buzzes);
+   lift the finger → 細項 opens. Moving the finger first cancels; on the 抄號 screen
+   moving after the light-up drags the item to reorder, as before. */
+const VAR_HOLD_SLOP = 8;
+function isCopyPickerBtn(btn) {
+  // The item picker on the 抄號 screen only (not the 改品項 sheet, not 備註).
+  return !!(btn && btn.closest && btn.closest('.note-screen .item-pick-wrap:not(.in-sheet)') && !btn.closest('.overlay, .sheet, .in-sheet'));
+}
+function itemHoldVarCrop(btn) {
+  if (!btn || btn.getAttribute('data-act') !== 'pick-crop' || variantPick || !isCopyPickerBtn(btn)) return null;
+  const crop = findCrop(btn.dataset.crop, state.currentHalf) || findCrop(btn.dataset.crop);
+  return crop && shouldOpenVariants(crop, itemQuery) ? crop : null;
+}
+function armVarHold(btn, crop) {
+  if (!pressOrigin) return;
+  pressOrigin.varArmed = crop.n;
+  ignoreItemClick = true;
+  btn.classList.add('var-armed');
+  try { if (navigator.vibrate) navigator.vibrate(18); } catch { /* ignore */ }
+}
+function disarmVarHold(keepIgnore) {
+  const b = pressOrigin && (pressOrigin.itemBtn || pressOrigin.itemVarBtn);
+  if (b) b.classList.remove('var-armed');
+  const was = !!(pressOrigin && pressOrigin.varArmed);
+  if (pressOrigin) pressOrigin.varArmed = null;
+  if (was && !keepIgnore) setTimeout(() => { if (!dragState) ignoreItemClick = false; }, 150);
+}
 
 function isNoteItemDragBtn(btn) {
   if (!btn || !state || state.tab !== 'note' || showSettings || modal || paddleOpen) return false;
@@ -12213,14 +12243,27 @@ function onPressStart(e, pt) {
   if (itemBtn && isNoteItemDragBtn(itemBtn)) {
     pressOrigin.itemBtn = itemBtn;
     pressOrigin.itemName = itemBtn.dataset.name || '';
+    const varCrop = itemHoldVarCrop(itemBtn);
+    pressOrigin.hasVars = !!varCrop;
     longPressTimer = setTimeout(() => {
       longPressTimer = null;
       if (!pressOrigin || pressOrigin.itemBtn !== itemBtn || !itemBtn.isConnected || dragState) return;
+      if (varCrop) { armVarHold(itemBtn, varCrop); return; }
       startItemDrag({ x: pressOrigin.x, y: pressOrigin.y, id: pt.id }, itemBtn);
     }, ITEM_HOLD_MS);
     return;
   }
   if (itemBtn) {
+    const varCrop = itemHoldVarCrop(itemBtn);
+    if (varCrop) {
+      pressOrigin.itemVarBtn = itemBtn;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        if (!pressOrigin || pressOrigin.itemVarBtn !== itemBtn || !itemBtn.isConnected) return;
+        armVarHold(itemBtn, varCrop);
+      }, ITEM_HOLD_MS);
+      return;
+    }
     const name = itemBtn.dataset.name;
     const half = state.currentHalf;
     longPressTimer = setTimeout(() => {
@@ -12285,9 +12328,29 @@ function onPressMove(e, pt) {
     }
     return;
   }
+  if (pressOrigin.itemBtn && pressOrigin.varArmed) {
+    // v133: lit up for 細項, then moved → reorder drag as before (no 細項).
+    if (dist2 > VAR_HOLD_SLOP * VAR_HOLD_SLOP) {
+      if (e.cancelable) e.preventDefault();
+      const btn = pressOrigin.itemBtn;
+      const o = { x: pressOrigin.x, y: pressOrigin.y, id: pt.id };
+      disarmVarHold(true);
+      if (btn.isConnected) { startItemDrag(o, btn); if (dragState) moveItemDrag(pt); }
+    }
+    return;
+  }
+  if (pressOrigin.itemVarBtn) {
+    if (dist2 > VAR_HOLD_SLOP * VAR_HOLD_SLOP) {
+      if (pressOrigin.varArmed) disarmVarHold();
+      clearPressTimers();
+      pressOrigin = { x: pressOrigin.x, y: pressOrigin.y };
+    }
+    return;
+  }
   if (pressOrigin.itemBtn) {
     // Finger moved before the hold: cancel lift and let the item list scroll.
-    if (dist2 > DRAG_SLOP * DRAG_SLOP) {
+    const slop = pressOrigin.hasVars ? VAR_HOLD_SLOP : DRAG_SLOP;
+    if (dist2 > slop * slop) {
       clearPressTimers();
       pressOrigin = { x: pressOrigin.x, y: pressOrigin.y };
     }
@@ -12321,6 +12384,18 @@ function onPressEnd(e, pt) {
   if (pressOrigin && pressOrigin.recent) {
     pressOrigin.recent.classList.remove('armed');
     cancelPress();
+    return;
+  }
+  if (pressOrigin && pressOrigin.varArmed) {
+    // v133: held, lifted without moving → open 細項; the click that follows is eaten.
+    const cropN = pressOrigin.varArmed;
+    const moved = !!pressOrigin.varMoved;
+    if (e.cancelable && e.type === 'touchend') e.preventDefault();
+    disarmVarHold();
+    cancelPress();
+    if (moved) return;
+    variantPick = cropN;
+    render();
     return;
   }
   cancelPress();
@@ -12361,7 +12436,26 @@ function onPointerDown(e) {
 }
 
 function onPointerMove(e) {
-  if (e.pointerType === 'touch') return;
+  if (e.pointerType === 'touch') {
+    // v133: Chrome holds back touchmove for small moves, but pointermove still comes:
+    // use it so a finger that slides >8px never opens 細項.
+    if (pressOrigin && !dragState && (pressOrigin.hasVars || pressOrigin.itemVarBtn)) {
+      const pt = eventPoint(e);
+      const dx = pt.x - pressOrigin.x;
+      const dy = pt.y - pressOrigin.y;
+      if (dx * dx + dy * dy > VAR_HOLD_SLOP * VAR_HOLD_SLOP) {
+        if (pressOrigin.varArmed) {
+          pressOrigin.varMoved = true;
+          const b = pressOrigin.itemBtn || pressOrigin.itemVarBtn;
+          if (b) b.classList.remove('var-armed');
+        } else {
+          clearPressTimers();
+          pressOrigin = { x: pressOrigin.x, y: pressOrigin.y };
+        }
+      }
+    }
+    return;
+  }
   onPressMove(e, eventPoint(e));
 }
 

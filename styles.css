@@ -1578,6 +1578,9 @@ input:focus, textarea:focus {
   word-break: break-word;
 }
 .item-btn:active { background: var(--bg-press); transform: scale(0.97); }
+/* v133 (抄號 picker only): hold for 細項 — no text selection / callout; lit-up state is colour only (no size change). */
+.note-screen .item-pick-wrap:not(.in-sheet) .item-btn { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.note-screen .item-pick-wrap:not(.in-sheet) .item-btn.var-armed { outline: 4px solid #fff; outline-offset: -4px; filter: brightness(1.15); }
 .item-btn.on {
   background: var(--yellow);
   color: var(--yellow-text);
