@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v131';
+const APP_VERSION = 'v132';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4725,7 +4725,28 @@ function globalLotsPerMin() {
   return (Number.isFinite(n) && n >= 1 && n <= 12) ? Math.round(n * 10) / 10 : DEFAULT_LOTS_PER_MIN;
 }
 
+/* v132: a 全體進度 number from another phone carries that phone's speed (anchor.rate);
+   this 台 then counts at the sender's pace until someone here sets a number or speed. */
+const ANCHOR_RATE_MIN = 0.5;
+const ANCHOR_RATE_MAX = 30;
+function cleanAnchorRate(v) {
+  const r = Number(v);
+  if (!Number.isFinite(r) || r < ANCHOR_RATE_MIN || r > ANCHOR_RATE_MAX) return null;
+  return Math.round(r * 10) / 10;
+}
+
 function lotsPerMin(machineId, half) {
+  if (machineId) {
+    const h = half || (state && state.currentHalf);
+    const a = state && state.progressAnchors && state.progressAnchors[h] && state.progressAnchors[h][machineId];
+    const r = a && typeof a === 'object' && !a.cleared ? cleanAnchorRate(a.rate) : null;
+    if (r) return r;
+  }
+  return settingLotsPerMin(machineId, half);
+}
+
+/* This phone's own 設定 speed for a 台 (slider value), ignoring any received speed. */
+function settingLotsPerMin(machineId, half) {
   if (machineId) {
     const h = half || (state && state.currentHalf);
     const table = CATEGORY_LOTS_PER_MIN[h];
@@ -6628,6 +6649,37 @@ function writeAnchor(machineId, half, anchor) {
     cleared: false,
     seeded: !!anchor.seeded
   };
+  /* v132: only a received speed is kept on the anchor; a number set here uses this phone's 設定 speed. */
+  const rate = cleanAnchorRate(anchor.rate);
+  if (rate) state.progressAnchors[h][machineId].rate = rate;
+}
+
+/* v132 (Frank 12/01): after a speed slider is let go, every 台 that speed applies to
+   takes this phone's new speed (dropping any received one), so 全體進度 sends it to everyone.
+   Running 台 keep the number they are on now; stopped 台 keep their number and stay stopped. */
+function applySpeedChange(setFn) {
+  if (!state) return;
+  const before = [];
+  for (const half of HALVES) {
+    for (const m of (state.machines && state.machines[half]) || []) {
+      const a = getAnchor(m.id, half);
+      if (!a || a.cleared || a.number == null) continue;
+      before.push({ half, id: m.id, a, running: isAutoRunning(m.id, half), cur: currentOf(m.id, half), eff: lotsPerMin(m.id, half), own: settingLotsPerMin(m.id, half) });
+    }
+  }
+  setFn();
+  for (const b of before) {
+    const next = settingLotsPerMin(b.id, b.half);
+    if (next === b.own) continue; // this slider is not the one for this 台
+    if (cleanAnchorRate(next) === cleanAnchorRate(b.eff) && b.running) continue;
+    if (!state.currentNumbers[b.half]) state.currentNumbers[b.half] = {};
+    if (b.running && b.cur != null) {
+      state.currentNumbers[b.half][b.id] = b.cur;
+      writeAnchor(b.id, b.half, { number: b.cur, at: nowDate().getTime(), paused: false, ended: false });
+    } else {
+      writeAnchor(b.id, b.half, { number: b.a.number, at: b.a.at, paused: b.a.paused, ended: b.a.ended, seeded: b.a.seeded });
+    }
+  }
 }
 
 function clampProgress(n) {
@@ -11559,8 +11611,7 @@ function onInput(e) {
     // While dragging only the big number changes; save when the finger lets go.
     if (e.type !== 'change') return;
     if (n === afternoonLotsPerMin()) return;
-    reanchorRunningAtNewRate();
-    state.lotsPerMinAfternoon = n;
+    applySpeedChange(() => { state.lotsPerMinAfternoon = n; });
     saveState();
     render();
     return;
@@ -11573,8 +11624,7 @@ function onInput(e) {
     // v122: slider. While dragging only the big number changes; save when the finger lets go.
     if (e.type !== 'change') return;
     if (n === globalLotsPerMin()) return;
-    state.lotsPerMin = n;
-    reanchorRunningAtNewRate();
+    applySpeedChange(() => { state.lotsPerMin = n; });
     saveState();
     render();
     return;

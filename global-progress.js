@@ -5,6 +5,11 @@
 
 const GP_ID_RE = { fruit: /^f[1-9]$/, morning: /^m[1-9]$/, afternoon: /^a[1-9]$/ };
 const GP_SAME_AT_MS = 5000;
+/* v132: while a 台 this phone set is counting, re-send it about every 2 minutes. The
+   server stores it again only if it lost or differs from it; otherwise nothing is broadcast. */
+const GP_RESEND_MS = 2 * 60 * 1000;
+let gpOwn = {};      // key -> edit time, when the current anchor was set on this phone
+let gpResentAt = {}; // key -> last re-send time
 
 let gpWs = null;
 let gpStatus = 'off'; // off | connecting | online | offline
@@ -52,17 +57,24 @@ function gpAnchorOf(half, mid) {
   const cleared = !!a.cleared || a.number == null || a.number === '';
   const n = cleared ? null : Number(a.number);
   if (!cleared && !Number.isFinite(n)) return null;
-  return { number: cleared ? null : Math.round(n), cleared, paused: !!a.paused, ended: !!a.ended, at, seeded: !!a.seeded };
+  const out = { number: cleared ? null : Math.round(n), cleared, paused: !!a.paused, ended: !!a.ended, at, seeded: !!a.seeded };
+  /* v132: the speed this 台 counts at (received or this phone's 設定), so receivers keep pace. */
+  if (!cleared && typeof lotsPerMin === 'function' && typeof cleanAnchorRate === 'function') {
+    const r = cleanAnchorRate(lotsPerMin(mid, half));
+    if (r) out.rate = r;
+  }
+  return out;
 }
 
 function gpSig(a) {
-  return a ? JSON.stringify([a.number, a.cleared, a.paused, a.ended, a.at]) : '';
+  return a ? JSON.stringify([a.number, a.cleared, a.paused, a.ended, a.at, a.rate || 0]) : '';
 }
 
 function gpEquivalent(a, b) {
   if (!a || !b) return false;
   return a.number === b.number && !!a.cleared === !!b.cleared && !!a.paused === !!b.paused
-    && !!a.ended === !!b.ended && Math.abs(Number(a.at) - Number(b.at)) < GP_SAME_AT_MS;
+    && !!a.ended === !!b.ended && (a.rate || 0) === (b.rate || 0)
+    && Math.abs(Number(a.at) - Number(b.at)) < GP_SAME_AT_MS;
 }
 
 function gpEachLocal(fn) {
@@ -107,6 +119,8 @@ function onGlobalProgressSaved() {
     gpKnown[key] = sig;
     if (!a) return;
     pending[key] = { day, half, mid, anchor: a, ts: gpNow() };
+    gpOwn[key] = pending[key].ts; // the edit time; a re-send must never look newer than it was
+    gpResentAt[key] = Date.now();
     added = true;
   });
   // Drop pending items from older days.
@@ -166,6 +180,9 @@ function gpApplyEntry(half, mid, entry, serverNow) {
     ended: !!entry.ended,
     at: Math.round(localAt)
   };
+  /* v132: sender's speed; old app versions send none, then this phone's own 設定 speed is used. */
+  const rRate = typeof cleanAnchorRate === 'function' ? cleanAnchorRate(entry.rate) : null;
+  if (rRate && !remote.cleared) remote.rate = rRate;
   if (typeof isStaleProgressAt === 'function' && isStaleProgressAt(remote.at, day)) return false;
   if (state.gpIgnoreBefore && Number(remote.at) < Number(state.gpIgnoreBefore)
       && Number(entry.ts || remote.at) < Number(state.gpIgnoreBefore)) {
@@ -183,23 +200,32 @@ function gpApplyEntry(half, mid, entry, serverNow) {
     delete gpPendingMap()[key];
   }
   const local = gpAnchorOf(half, mid);
-  if (!localSeeded && gpEquivalent(local, remote)) {
+  /* Compare with the speed this phone would count at after taking the remote entry. */
+  const remoteCmp = Object.assign({}, remote);
+  if (!remoteCmp.rate && local && local.rate && typeof settingLotsPerMin === 'function') {
+    const own = cleanAnchorRate(settingLotsPerMin(mid, half));
+    if (own) remoteCmp.rate = own;
+  }
+  if (!localSeeded && gpEquivalent(local, remoteCmp)) {
     gpKnown[key] = gpSig(local);
     return false;
   }
   if (!state.progressAnchors) state.progressAnchors = {};
   if (!state.progressAnchors[half]) state.progressAnchors[half] = {};
   if (!state.currentNumbers[half]) state.currentNumbers[half] = {};
-  /* A real number from another phone replaces a local opening prefill, but
-     does not start auto-advance on this phone until the user sets/starts. */
-  const keepPaused = localUnstarted || localSeeded || !!remote.paused;
+  /* v132 (Frank 12/01): everyone shares one number. A counting number from another
+     phone counts here too, at the sender's speed; a stopped one stays stopped. With
+     自動前跳 off this phone still shows it standing still (currentOf checks that). */
+  void localUnstarted;
   state.progressAnchors[half][mid] = {
     number: remote.number,
     at: remote.at,
-    paused: keepPaused,
+    paused: !!remote.paused,
     ended: remote.ended,
     cleared: remote.cleared
   };
+  if (remote.rate) state.progressAnchors[half][mid].rate = remote.rate;
+  delete gpOwn[key];
   state.currentNumbers[half][mid] = remote.cleared ? null : remote.number;
   gpKnown[key] = gpSig(gpAnchorOf(half, mid));
   return true;
@@ -286,6 +312,24 @@ function gpConnect() {
   ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
 }
 
+/* v132: re-send (unchanged) the 台 this phone set while they count, every ~2 min.
+   Same number/time/speed, so the server ignores it unless it lost it; no new broadcasts. */
+function gpResendRunning() {
+  if (!gpWs || gpWs.readyState !== 1 || gpSubDay !== state.day) return;
+  const day = state.day;
+  const now = Date.now();
+  gpEachLocal((half, mid) => {
+    const key = gpKey(day, half, mid);
+    if (!gpOwn[key]) return;
+    if (now - (gpResentAt[key] || 0) < GP_RESEND_MS) return;
+    if (typeof isAutoRunning === 'function' && !isAutoRunning(mid, half)) return;
+    const a = gpAnchorOf(half, mid);
+    if (!a || a.cleared || a.paused) return;
+    gpResentAt[key] = now;
+    gpSend({ type: 'gp-set', gpId: gpEnsureId(), day, half, mid, anchor: a, ts: gpOwn[key], clientNow: gpNow(), resend: 1 });
+  });
+}
+
 function gpSubscribe() {
   if (!state) return;
   if (gpSubDay && gpSubDay !== state.day) gpSeedKnown();
@@ -344,6 +388,7 @@ function initGlobalProgress() {
       else if (Object.keys(gpPendingMap()).length) gpFlush();
       gpTick = (gpTick + 1) % 8;
       if (!gpTick) gpSend({ type: 'gp-ping' });
+      gpResendRunning();
       return;
     }
     gpConnect();
@@ -355,6 +400,8 @@ if (typeof window !== 'undefined') {
   window.__gp = {
     status: () => gpStatus,
     day: () => gpSubDay,
-    pending: () => Object.assign({}, gpPendingMap())
+    pending: () => Object.assign({}, gpPendingMap()),
+    own: () => Object.assign({}, gpOwn),
+    resendNow: () => { gpResentAt = {}; gpResendRunning(); }
   };
 }

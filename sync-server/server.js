@@ -33,7 +33,7 @@ if (!process.env.SYNC_SECRET) {
   console.log('SYNC_SECRET not set; using a process-local key (restore tickets will not survive restarts)');
 }
 
-const SERVER_VERSION = 'v122';
+const SERVER_VERSION = 'v132';
 const rooms = new Map();
 let redis = null;
 
@@ -145,7 +145,7 @@ function gpNormalize(msg) {
   let tsS = Number.isFinite(Number(msg.ts)) ? Math.round(Number(msg.ts) + skew) : now;
   if (tsS > now) tsS = now;
   if (tsS < now - GP_MAX_AGE_MS) return 'stale';
-  return {
+  const out = {
     number,
     cleared,
     paused: !!a.paused,
@@ -153,12 +153,17 @@ function gpNormalize(msg) {
     at: atS,
     ts: tsS
   };
+  // v132: optional counting speed (號/分) of the sender. Old apps send none and ignore it.
+  const rate = Number(a.rate);
+  if (!cleared && Number.isFinite(rate) && rate >= 0.5 && rate <= 30) out.rate = Math.round(rate * 10) / 10;
+  return out;
 }
 
 /* Same content (auto-advance anchor within a few seconds): ignore, avoids echo loops. */
 function gpSame(a, b) {
   return !!a && !!b && a.number === b.number && !!a.cleared === !!b.cleared
-    && !!a.paused === !!b.paused && !!a.ended === !!b.ended && Math.abs(Number(a.at) - Number(b.at)) < 5000;
+    && !!a.paused === !!b.paused && !!a.ended === !!b.ended && (a.rate || 0) === (b.rate || 0)
+    && Math.abs(Number(a.at) - Number(b.at)) < 5000;
 }
 
 function gpBroadcast(day, msg) {
