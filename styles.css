@@ -7332,3 +7332,6 @@ html.is-dragging .item-pick {
 .plan-var-nudge { pointer-events: none; }
 .plan-var-nudge .var-hit { pointer-events: auto; }
 .note-head .num.no-rg { cursor: default; }
+
+/* v136: same-name join request hint (inside the request row, wraps to its own line) */
+.sync-pending .sync-pending-hint { flex-basis: 100%; font-size: 15px; font-weight: 700; line-height: 1.45; color: #f0c35a; }

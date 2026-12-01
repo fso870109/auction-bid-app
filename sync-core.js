@@ -134,7 +134,47 @@
     return out;
   }
 
-  const MACHINE_TS_KEYS = { seriesPath: 1, seriesPlans: 1, machineMerges: 1 };
+  /* v136: jumpTargets (跳到) travels as { day: { machineId: { n, ts } } } and merges per 台 by ts. */
+  const MACHINE_TS_KEYS = { seriesPath: 1, seriesPlans: 1, machineMerges: 1, jumpTargets: 1 };
+
+  function jumpTargetsKv(state) {
+    const out = {};
+    const jt = state && state.jumpTargets && typeof state.jumpTargets === 'object' ? state.jumpTargets : {};
+    const ts = state && state.jumpTargetTs && typeof state.jumpTargetTs === 'object' ? state.jumpTargetTs : {};
+    Object.keys(jt).forEach(function (day) {
+      if (day !== state.day) return; // only today's 跳到 is shared
+      const m = jt[day];
+      if (!m || typeof m !== 'object') return;
+      Object.keys(m).forEach(function (id) {
+        const n = m[id];
+        if (n == null || n === '' || !Number.isFinite(Number(n))) return;
+        if (!out[day]) out[day] = {};
+        out[day][id] = { n: Number(n), ts: Number(ts[day] && ts[day][id]) || 0 };
+      });
+    });
+    return out;
+  }
+
+  function applyJumpTargetsKv(state, v) {
+    if (!v || typeof v !== 'object') return;
+    const day = state.day;
+    const m = v[day];
+    if (!m || typeof m !== 'object') return;
+    if (!state.jumpTargets || typeof state.jumpTargets !== 'object') state.jumpTargets = {};
+    if (!state.jumpTargetTs || typeof state.jumpTargetTs !== 'object') state.jumpTargetTs = {};
+    if (!state.jumpTargets[day] || typeof state.jumpTargets[day] !== 'object') state.jumpTargets[day] = {};
+    if (!state.jumpTargetTs[day] || typeof state.jumpTargetTs[day] !== 'object') state.jumpTargetTs[day] = {};
+    Object.keys(m).forEach(function (id) {
+      const e = m[id];
+      if (!e || typeof e !== 'object' || !Number.isFinite(Number(e.n))) return;
+      const rts = Number(e.ts) || 0;
+      const lts = Number(state.jumpTargetTs[day][id]) || 0;
+      if (state.jumpTargets[day][id] == null || rts > lts) {
+        state.jumpTargets[day][id] = Number(e.n);
+        state.jumpTargetTs[day][id] = rts;
+      }
+    });
+  }
 
   function mergeCurrentNumbers(local, remote, anchors) {
     const out = {};
@@ -337,7 +377,10 @@
       const a = prevPlans[id];
       const b = nextPlans[id];
       if (!a) {
-        ops.push({ kind: 'plan-upsert', ts: b.updatedAt || ts, peer, payload: b });
+        // v136: a brand-new 備註 row carries its own clock (per-field stamps), like edits do.
+        if (!b.updatedAt) stamp(b, PLAN_FIELDS, ts, peer);
+        const payload = Object.assign({}, b, { fieldTs: Object.assign({}, b.fieldTs || {}) });
+        ops.push({ kind: 'plan-upsert', ts: b.updatedAt || ts, peer, payload });
         continue;
       }
       let changed = false;
@@ -389,6 +432,7 @@
     kv.seriesPath = clone(state.seriesPath);
     kv.seriesPlans = clone(state.seriesPlans);
     kv.machineMerges = clone(state.machineMerges);
+    kv.jumpTargets = jumpTargetsKv(state);
     kv.autoAdvance = state.autoAdvance !== false;
     return kv;
   }
@@ -448,6 +492,8 @@
     if (plans && typeof plans === 'object') {
       state.seriesPlans = mergeByMachineTs(state.seriesPlans, plans);
     }
+    const jumps = val('jumpTargets');
+    if (jumps && typeof jumps === 'object') applyJumpTargetsKv(state, jumps);
     const merges = val('machineMerges');
     if (merges && typeof merges === 'object') {
       state.machineMerges = mergeByMachineTs(state.machineMerges, merges);

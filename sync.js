@@ -226,6 +226,8 @@ function currentStatus() {
   if (state.syncPending) return 'pending';
   if (!navigator.onLine) return 'offline';
   if (syncStatus === 'connecting') return 'connecting';
+  // v136: never say 已同步 on a socket that is closed or has gone silent.
+  if (!syncSocketAlive() || syncSocketStale()) return 'offline';
   if ((state.syncQueue || []).length) return 'syncing';
   return syncStatus;
 }
@@ -438,6 +440,20 @@ function syncSocketAlive() {
   return !!(syncWs && syncWs.readyState === 1 && syncWs._authed);
 }
 
+/* v136: an iPhone home-screen app can keep a socket that looks open (readyState 1) after
+   being locked; it is only trusted if the server spoke on it recently. While visible the
+   ping/pong runs every 5 s, so a healthy socket is never stale. */
+const SYNC_VERIFIED_MS = 9000;
+const SYNC_STALE_MS = SYNC_SILENT_MS + 5000;
+const SYNC_RECONNECT_MIN_MS = 2500;
+let syncLastFreshAt = 0;
+function syncSocketVerified() {
+  return syncSocketAlive() && Date.now() - (syncWs._lastRx || 0) < SYNC_VERIFIED_MS;
+}
+function syncSocketStale() {
+  return !!(syncWs && syncWs._authed && Date.now() - (syncWs._lastRx || syncWs._openedAt || 0) > SYNC_STALE_MS);
+}
+
 function forceReconnect(why) {
   closeSyncSocket();
   if (!state || !state.syncRoom || isLegacyRoom(state.syncRoom)) return;
@@ -475,6 +491,18 @@ function onSyncResume() {
   if (!state || !state.syncRoom || isLegacyRoom(state.syncRoom) || !state.syncDeviceToken) return;
   const away = syncHiddenAt ? Date.now() - syncHiddenAt : 0;
   syncHiddenAt = 0;
+  /* v136: visible / pageshow / focus / online / resume all land here, often together.
+     A socket the server spoke on a moment ago is kept (no flicker). Anything else gets a
+     fresh socket right away instead of waiting on a probe of a possibly frozen one, but at
+     most once per SYNC_RECONNECT_MIN_MS so the burst of events does not start a storm. */
+  const fresh = syncWs && Date.now() - (syncWs._openedAt || 0) < SYNC_RECONNECT_MIN_MS;
+  if (fresh) return;
+  if (!syncSocketVerified()) {
+    if (Date.now() - syncLastFreshAt < SYNC_RECONNECT_MIN_MS) return;
+    syncLastFreshAt = Date.now();
+    forceReconnect('resume');
+    return;
+  }
   if (!syncSocketAlive()) {
     if (syncWs && syncWs.readyState === 1 && Date.now() - (syncWs._openedAt || 0) > 3000) closeSyncSocket();
     connectSync();
@@ -703,9 +731,11 @@ function applyRemoteOps(ops, flashes, from) {
   if (!ops || !ops.length || typeof BidSyncCore === 'undefined') return;
   syncApplying = true;
   let prevIdsForToast = null;
+  let prevPlansForToast = null;
   try {
     noteSeenOps(ops);
     prevIdsForToast = new Set((state.lots || []).map((l) => l && l.id));
+    prevPlansForToast = planToastMap(state.planItems);
     const snap = BidSyncCore.snapshotFromState(state);
     const result = BidSyncCore.applyOps(snap, ops);
     // Nothing in the batch changed our data (an echo or an old op): no need to
@@ -737,7 +767,68 @@ function applyRemoteOps(ops, flashes, from) {
     }
   }
   if (from && from !== ensureDeviceId() && from !== ensurePeerId() && prevIdsForToast) noteRemoteElsewhere(prevIdsForToast);
+  if (from && from !== ensureDeviceId() && from !== ensurePeerId() && prevPlansForToast) notePlanChanges(prevPlansForToast, from);
   if (typeof render === 'function') render();
+}
+
+/* v136: tell this phone when a teammate adds / changes / deletes a 備註 row (live ops only;
+   the hello snapshot / reconnect catch-up never toasts). A burst becomes one toast. */
+const PLAN_TOAST_MS = 900;
+let planToastBuf = null;
+let planToastTimer = 0;
+function planToastMap(list) {
+  const m = new Map();
+  for (const p of list || []) {
+    if (p && p.id) m.set(p.id, { text: p.text, qty: typeof planQtyOf === 'function' ? planQtyOf(p) : (Number(p.qty) || 1), purpose: p.purpose || '', forDay: p.forDay || '' });
+  }
+  return m;
+}
+function syncNameOf(deviceId) {
+  const d = (state.syncDevices || []).find((x) => x && x.deviceId === deviceId);
+  const n = d ? normalizeSyncName(d.name) : '';
+  return n || '隊友';
+}
+function notePlanChanges(prev, from) {
+  const next = planToastMap(state.planItems);
+  const ev = [];
+  for (const [id, b] of next) {
+    const a = prev.get(id);
+    if (!a) ev.push({ k: 'add', p: b });
+    else if (a.text !== b.text || a.qty !== b.qty || a.purpose !== b.purpose || a.forDay !== b.forDay) ev.push({ k: 'edit', p: b });
+  }
+  for (const [id, a] of prev) if (!next.has(id)) ev.push({ k: 'del', p: a });
+  if (!ev.length) return;
+  if (planToastBuf && planToastBuf.from !== from) flushPlanToast();
+  if (!planToastBuf) planToastBuf = { from, ev: [] };
+  planToastBuf.ev.push.apply(planToastBuf.ev, ev);
+  clearTimeout(planToastTimer);
+  planToastTimer = setTimeout(flushPlanToast, PLAN_TOAST_MS);
+}
+function planToastText(buf) {
+  const who = syncNameOf(buf.from);
+  const ev = buf.ev;
+  if (ev.length === 1) {
+    const e = ev[0];
+    const label = e.p.text + (e.k === 'del' ? '' : ' ' + e.p.qty);
+    if (e.k === 'add') return who + ' 新增備註：' + label;
+    if (e.k === 'edit') return who + ' 改了備註：' + label;
+    return who + ' 刪除備註：' + label;
+  }
+  const n = { add: 0, edit: 0, del: 0 };
+  for (const e of ev) n[e.k] += 1;
+  const parts = [];
+  if (n.add) parts.push('新增 ' + n.add + ' 筆');
+  if (n.edit) parts.push('改了 ' + n.edit + ' 筆');
+  if (n.del) parts.push('刪除 ' + n.del + ' 筆');
+  return who + ' 更新備註：' + parts.join('、');
+}
+function flushPlanToast() {
+  clearTimeout(planToastTimer);
+  planToastTimer = 0;
+  const buf = planToastBuf;
+  planToastBuf = null;
+  if (!buf || !buf.ev.length || typeof toast !== 'function') return;
+  toast(planToastText(buf));
 }
 
 /* v112: a teammate's new lot in another 場次 (or another day) is not on this screen;
@@ -1153,6 +1244,10 @@ function closeSyncSocket() {
     try { ws.onclose = null; ws.onerror = null; ws.onmessage = null; } catch { /* ignore */ }
     try { if (ws.readyState === 0 || ws.readyState === 1) ws.close(); } catch { /* ignore */ }
   }
+  // v136: onclose was just unhooked, so say it here; a reconnect right after sets 連線中.
+  if (state && state.syncRoom && !isLegacyRoom(state.syncRoom) && syncStatus !== 'off') {
+    setSyncStatus(state.syncPending ? 'pending' : 'offline');
+  }
 }
 
 function scheduleReconnect(ms) {
@@ -1457,13 +1552,23 @@ function renderSyncSettings() {
     const seen = !online && d.lastSeen ? '，最後上線 ' + syncClock(d.lastSeen) : '';
     return `<div class="sync-device${old ? ' old' : ''}"><span class="sync-dev-main"><span><i class="sync-dev-dot ${online ? 'on' : 'off'}"></i>${escapeHtml(name + role + (me && !/這支/.test(name) ? '（這支）' : ''))}</span><small>${escapeHtml((online ? '在線' : '離線') + ' · ' + (ver || '版本不明') + seen)}${old ? '<b>　版本太舊，請重開</b>' : ''}</small></span>${kick}</div>`;
   }).join('');
-  const pending = (state.syncJoinRequests || []).map((r) =>
-    `<div class="sync-pending">
-      <span>${escapeHtml(normalizeSyncName(r.name) ? normalizeSyncName(r.name) + ' 想加入' : '有裝置想加入')}</span>
+  const pending = (state.syncJoinRequests || []).map((r) => {
+    /* v136: same name as a member that is offline = often the same phone opened from a new
+       home-screen icon or from Safari (its storage is separate). Only a hint: approval stays
+       manual and nothing is replaced. */
+    const rn = normalizeSyncName(r.name);
+    const twin = rn && (state.syncDevices || []).find((d) => !(d.isMe || d.deviceId === state.syncDeviceId)
+      && !d.online && normalizeSyncName(d.name) === rn);
+    const hint = twin
+      ? `<small class="sync-pending-hint">已有一支離線的「${escapeHtml(rn)}」。可能是同一支手機換了主畫面圖示或改用 Safari 開（資料是分開的）。按「允許」會多一支，不會取代舊的；舊的不用了可在上面按「移除」。</small>`
+      : '';
+    return `<div class="sync-pending">
+      <span>${escapeHtml(rn ? rn + ' 想加入' : '有裝置想加入')}</span>
       <button type="button" class="btn primary" data-act="sync-approve" data-v="${escapeHtml(r.requestId)}">允許</button>
       <button type="button" class="btn danger" data-act="sync-reject" data-v="${escapeHtml(r.requestId)}">拒絕</button>
-    </div>`
-  ).join('');
+      ${hint}
+    </div>`;
+  }).join('');
   return `<div class="setting-block" id="sync-settings">
     <h2>團隊同步</h2>
     <p class="empty-hint" style="text-align:left;padding:0 0 8px;line-height:1.45">房間裡每支手機抄的號、標到和備註，大家都看得到、都能改。離線先記在手機，連上再同步。承銷人代號只留在自己手機；第三支起要先經你允許。</p>
@@ -1573,7 +1678,13 @@ function initSync() {
   if (state.peerId + '|' + state.syncDeviceId !== before) persistSyncState();
   window.addEventListener('online', () => {
     if (!state.syncRoom) return;
+    if (syncSocketVerified()) return; // v136: healthy socket, nothing to do
+    // v136: a socket opened a moment ago (e.g. by the visible/focus that came with this
+    // 'online') is given its chance instead of being replaced straight away.
+    if (syncWs && Date.now() - (syncWs._openedAt || 0) < SYNC_RECONNECT_MIN_MS) return;
+    if (Date.now() - syncLastFreshAt < SYNC_RECONNECT_MIN_MS) return;
     closeSyncSocket();
+    syncLastFreshAt = Date.now();
     connectSync();
   });
   window.addEventListener('offline', () => {
@@ -1590,6 +1701,9 @@ function initSync() {
   window.addEventListener('pageshow', () => { if (state.syncRoom) onSyncResume(); });
   window.addEventListener('focus', () => { if (state.syncRoom && !document.hidden) onSyncResume(); });
   window.addEventListener('pagehide', () => { if (!syncHiddenAt) syncHiddenAt = Date.now(); });
+  // v136: Page Lifecycle (Chrome/Android freezes background tabs and PWAs).
+  document.addEventListener('freeze', () => { if (!syncHiddenAt) syncHiddenAt = Date.now(); });
+  document.addEventListener('resume', () => { if (state.syncRoom) onSyncResume(); });
   const params = new URLSearchParams(location.search || '');
   const q = normalizeInvite(params.get('room') || '');
   if (isLegacyRoom(q)) {

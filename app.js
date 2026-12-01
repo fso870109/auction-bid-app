@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v135';
+const APP_VERSION = 'v136';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -1290,6 +1290,10 @@ function normalizePlanItems(list) {
       lockCount: Number(raw.lockCount) || 0,
       purpose: raw.purpose === 'delivery' ? 'delivery' : 'retail'
     };
+    // v136: keep the sync clocks, so a reload does not make an edit look older/newer than it is.
+    if (Number(raw.updatedAt) > 0) item.updatedAt = Number(raw.updatedAt);
+    if (raw.updatedBy) item.updatedBy = String(raw.updatedBy);
+    if (raw.fieldTs && typeof raw.fieldTs === 'object' && !Array.isArray(raw.fieldTs)) item.fieldTs = Object.assign({}, raw.fieldTs);
     if (item.done && item.doneOn && item.doneOn < cut) continue;
     out.push(item);
   }
@@ -3716,6 +3720,10 @@ function setJumpTarget(machineId, value, half) {
   if (!state.jumpTargets || typeof state.jumpTargets !== 'object') state.jumpTargets = {};
   if (!state.jumpTargets[state.day] || typeof state.jumpTargets[state.day] !== 'object') state.jumpTargets[state.day] = {};
   state.jumpTargets[state.day][machineId] = n;
+  // v136: 跳到 is shared with the room; the time decides whose number wins per 台.
+  if (!state.jumpTargetTs || typeof state.jumpTargetTs !== 'object') state.jumpTargetTs = {};
+  if (!state.jumpTargetTs[state.day] || typeof state.jumpTargetTs[state.day] !== 'object') state.jumpTargetTs[state.day] = {};
+  state.jumpTargetTs[state.day][machineId] = (typeof syncNow === 'function') ? syncNow() : Date.now();
   saveState();
   return true;
 }
@@ -3908,6 +3916,7 @@ function defaultState() {
     v98ProgressCleaned: '',
     gpIgnoreBefore: 0,
     jumpTargets: {},
+    jumpTargetTs: {},
     itemsMigratedV17: true,
     itemsMigratedV21: true,
     itemsMigratedV46: true,
@@ -4004,6 +4013,9 @@ function loadState() {
     if (merged.skipAutoDay != null && typeof merged.skipAutoDay !== 'string') merged.skipAutoDay = '';
     if (!merged.jumpTargets || typeof merged.jumpTargets !== 'object' || Array.isArray(merged.jumpTargets)) {
       merged.jumpTargets = {};
+    }
+    if (!merged.jumpTargetTs || typeof merged.jumpTargetTs !== 'object' || Array.isArray(merged.jumpTargetTs)) {
+      merged.jumpTargetTs = {};
     }
 
     if (!Array.isArray(merged.lots)) merged.lots = [];
@@ -5089,6 +5101,7 @@ function undoLast() {
     if (snap.seriesPlans && typeof snap.seriesPlans === 'object') state.seriesPlans = snap.seriesPlans;
     if (snap.machineMerges && typeof snap.machineMerges === 'object') state.machineMerges = snap.machineMerges;
     if (snap.jumpTargets && typeof snap.jumpTargets === 'object') state.jumpTargets = snap.jumpTargets;
+    if (snap.jumpTargetTs && typeof snap.jumpTargetTs === 'object') state.jumpTargetTs = snap.jumpTargetTs;
     if (typeof snap.autoAdvance === 'boolean') state.autoAdvance = snap.autoAdvance;
     state.alerted = snap.alerted && typeof snap.alerted === 'object' ? snap.alerted : {};
     if (Array.isArray(snap.boughtHistory)) state.boughtHistory = snap.boughtHistory;
@@ -8424,6 +8437,7 @@ function startNewDay(confirmed, opts) {
     seriesPlans: structuredClone(state.seriesPlans),
     machineMerges: structuredClone(state.machineMerges),
     jumpTargets: structuredClone(state.jumpTargets || {}),
+    jumpTargetTs: structuredClone(state.jumpTargetTs || {}),
     autoAdvance: state.autoAdvance,
     alerted: { ...(state.alerted || {}) },
     boughtHistory: structuredClone(state.boughtHistory || []),
@@ -8440,6 +8454,7 @@ function startNewDay(confirmed, opts) {
   state.seriesPlans = defaultSeriesPlans(state.machines);
   state.machineMerges = defaultMachineMerges(state.machines);
   state.jumpTargets = {};
+  state.jumpTargetTs = {};
   applyFixedStartPrefills();
   state.v98ProgressCleaned = auctionDay;
   state.gpIgnoreBefore = Date.now();
