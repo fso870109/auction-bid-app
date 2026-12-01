@@ -1,4 +1,4 @@
-const CACHE = 'auction-bid-v136';
+const CACHE = 'auction-bid-v137';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './items-catalog.js',
   './sync-core.js',
   './qrcode.js',
+  './jsqr.js',
   './sync.js',
   './global-progress.js',
   './manifest.json',
@@ -32,6 +33,7 @@ const NETWORK_FIRST_PATHS = new Set([
   '/sync.js',
   '/global-progress.js',
   '/qrcode.js',
+  '/jsqr.js',
   '/sw.js',
   '/manifest.json',
   '/manifest.webmanifest'

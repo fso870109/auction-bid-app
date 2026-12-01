@@ -1499,6 +1499,221 @@ function paintSyncQr() {
   }
 }
 
+/* v137: join a room by scanning the other phone's invite QR with the rear camera.
+   BarcodeDetector when the phone has it (Android Chrome), otherwise the bundled jsQR
+   (iPhone). The camera is only on while this full-screen view is open. */
+const QR_SCAN_ICON = '<svg class="qr-scan-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M7 12h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const QR_SCAN_EVERY_MS = 160;
+let qrScan = null;
+
+function loadJsQr() {
+  if (typeof window.jsQR === 'function') return Promise.resolve(window.jsQR);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'jsqr.js';
+    s.onload = () => (typeof window.jsQR === 'function' ? resolve(window.jsQR) : reject(new Error('jsqr')));
+    s.onerror = () => reject(new Error('jsqr'));
+    document.head.appendChild(s);
+  });
+}
+
+async function makeQrReader(noNative) {
+  try {
+    if (!noNative && typeof window.BarcodeDetector === 'function') {
+      const formats = window.BarcodeDetector.getSupportedFormats ? await window.BarcodeDetector.getSupportedFormats() : ['qr_code'];
+      if (formats && formats.indexOf('qr_code') >= 0) {
+        const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+        return { kind: 'native', read: async (video) => {
+          const r = await det.detect(video);
+          return r && r[0] ? String(r[0].rawValue || '') : '';
+        } };
+      }
+    }
+  } catch { /* fall back to jsQR */ }
+  const jsQR = await loadJsQr();
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  return { kind: 'jsqr', read: async (video) => {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) return '';
+    const scale = Math.min(1, 800 / Math.max(vw, vh));
+    const w = Math.round(vw * scale);
+    const h = Math.round(vh * scale);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    ctx.drawImage(video, 0, 0, w, h);
+    const img = ctx.getImageData(0, 0, w, h);
+    const r = jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
+    return r ? String(r.data || '') : '';
+  } };
+}
+
+function qrCameraErrorText(err) {
+  const name = err && err.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+    return '相機沒有被允許。請到手機的「設定」允許這個 App 使用相機，再按「再試一次」。\n也可以按「關閉」，改用貼上邀請連結。';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+    return '找不到相機。請按「關閉」，改用貼上邀請連結。';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return '相機正在被別的 App 使用。請關掉其他用相機的 App，再按「再試一次」。';
+  }
+  return '相機打不開。請按「關閉」，改用貼上邀請連結。';
+}
+
+function qrScanMessage(text, kind) {
+  if (!qrScan) return;
+  const el = qrScan.root.querySelector('.qr-scan-msg');
+  if (el) {
+    el.textContent = text;
+    el.className = 'qr-scan-msg' + (kind ? ' ' + kind : '');
+  }
+  const retry = qrScan.root.querySelector('[data-qr="retry"]');
+  if (retry) retry.hidden = kind !== 'error';
+  qrScan.root.classList.toggle('failed', kind === 'error');
+}
+
+function stopQrCamera() {
+  if (!qrScan) return;
+  clearTimeout(qrScan.timer);
+  qrScan.timer = 0;
+  if (qrScan.stream) {
+    try { qrScan.stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+  }
+  qrScan.stream = null;
+  if (qrScan.video) {
+    try { qrScan.video.pause(); } catch { /* ignore */ }
+    qrScan.video.srcObject = null;
+  }
+}
+
+function closeQrScanner() {
+  if (!qrScan) return;
+  stopQrCamera();
+  qrScan.closed = true;
+  if (qrScan.root && qrScan.root.parentNode) qrScan.root.parentNode.removeChild(qrScan.root);
+  qrScan = null;
+}
+
+function openQrScanner() {
+  if (qrScan) return;
+  const root = document.createElement('div');
+  root.className = 'qr-scan';
+  root.id = 'qr-scan';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-label', '掃描邀請 QR 碼');
+  root.innerHTML = `
+    <div class="qr-scan-title">掃描邀請 QR 碼</div>
+    <div class="qr-scan-view"><video class="qr-scan-video" playsinline webkit-playsinline muted autoplay></video><div class="qr-scan-frame"></div></div>
+    <p class="qr-scan-msg">正在打開相機…</p>
+    <div class="qr-scan-actions">
+      <button type="button" class="btn primary qr-scan-retry" data-qr="retry" hidden>再試一次</button>
+      <button type="button" class="btn qr-scan-close" data-qr="close">關閉</button>
+    </div>`;
+  const video = root.querySelector('video');
+  video.muted = true;
+  video.setAttribute('playsinline', '');
+  root.addEventListener('click', (ev) => {
+    const b = ev.target && ev.target.closest && ev.target.closest('[data-qr]');
+    ev.stopPropagation();
+    if (!b) return;
+    if (b.getAttribute('data-qr') === 'close') closeQrScanner();
+    else if (b.getAttribute('data-qr') === 'retry') startQrCamera();
+  });
+  document.body.appendChild(root);
+  qrScan = { root, video, stream: null, timer: 0, reader: null, closed: false, run: 0, lastBadAt: 0 };
+  startQrCamera();
+}
+
+async function startQrCamera() {
+  const scan = qrScan;
+  if (!scan) return;
+  stopQrCamera();
+  const run = ++scan.run;
+  const live = () => qrScan === scan && !scan.closed && scan.run === run;
+  qrScanMessage('正在打開相機…');
+  if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+    qrScanMessage('這個網址不能開相機。請按「關閉」，改用貼上邀請連結。', 'error');
+    return;
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    qrScanMessage('這個瀏覽器不能開相機。請按「關閉」，改用貼上邀請連結。', 'error');
+    return;
+  }
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+  } catch (err) {
+    if (err && err.name === 'OverconstrainedError') {
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true }); } catch (err2) { err = err2; }
+    }
+    if (!stream) {
+      if (live()) qrScanMessage(qrCameraErrorText(err), 'error');
+      return;
+    }
+  }
+  if (!live()) { try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ } return; }
+  scan.stream = stream;
+  scan.video.srcObject = stream;
+  try { await scan.video.play(); } catch { /* autoplay with muted+playsinline normally works */ }
+  if (!live()) return;
+  if (!scan.reader) {
+    try { scan.reader = await makeQrReader(); } catch {
+      if (live()) qrScanMessage('這支手機讀不了 QR 碼。請按「關閉」，改用貼上邀請連結。', 'error');
+      return;
+    }
+  }
+  if (!live()) return;
+  qrScanMessage('把另一支手機「設定 → 團隊同步」裡的 QR 碼放進框內');
+  const tick = async () => {
+    if (!live()) return;
+    if (document.hidden || !document.getElementById('sync-settings') || (state && state.syncRoom)) {
+      closeQrScanner();
+      return;
+    }
+    let value = '';
+    if (scan.video.readyState >= 2) {
+      try { value = await scan.reader.read(scan.video); } catch {
+        // A native detector that throws (some Android builds) hands over to jsQR.
+        if (scan.reader.kind === 'native') { try { scan.reader = await makeQrReader(true); } catch { /* ignore */ } }
+      }
+    }
+    if (!live()) return;
+    if (value && onQrScanned(value)) return;
+    scan.timer = setTimeout(tick, QR_SCAN_EVERY_MS);
+  };
+  scan.timer = setTimeout(tick, 60);
+}
+
+function onQrScanned(raw) {
+  const code = normalizeInvite(raw);
+  if (isSyncSecret(code)) {
+    closeQrScanner();
+    pendingJoinCode = code;
+    const input = document.getElementById('sync-join-code');
+    if (input) input.value = code;
+    if (navigator.vibrate) { try { navigator.vibrate(60); } catch { /* ignore */ } }
+    toast('已讀到邀請，正在加入…');
+    joinSyncRoom(code);
+    return true;
+  }
+  if (!qrScan) return true;
+  const now = Date.now();
+  if (now - qrScan.lastBadAt > 1500) {
+    qrScan.lastBadAt = now;
+    qrScanMessage(isLegacyRoom(code)
+      ? '這是舊的 6 位數房號，已不能加入。請對方按「更新邀請」再給你掃。'
+      : '這不是房間的邀請 QR 碼。請掃另一支手機「設定 → 團隊同步」裡的 QR 碼。', 'warn');
+  }
+  return false;
+}
+
 function renderSyncSettings() {
   const joined = !!(state && state.syncRoom);
   if (!joined) {
@@ -1508,6 +1723,7 @@ function renderSyncSettings() {
       <label class="sync-name-label" for="sync-settings-name">我的名稱</label>
       <input id="sync-settings-name" class="sync-name-input" maxlength="20" autocomplete="name" value="${escapeHtml(currentSyncName())}" data-act="sync-name-input" placeholder="例如：小美" />
       <button type="button" class="btn primary" style="width:100%;margin:10px 0 8px" data-act="sync-create">建立房間</button>
+      <button type="button" class="btn qr-scan-btn" data-act="sync-scan" aria-label="掃描 QR 碼加入房間">${QR_SCAN_ICON}掃描 QR 碼</button>
       <textarea id="sync-join-code" class="sync-join-input" rows="2" placeholder="貼上邀請碼或邀請連結" data-act="sync-join-input">${escapeHtml(pendingJoinCode)}</textarea>
       <button type="button" class="btn" style="width:100%;margin-top:8px" data-act="sync-join">加入</button>
       ${lastSyncError ? `<p class="empty-hint" style="text-align:left;color:#ff8a8a">${escapeHtml(lastSyncError)}</p>` : ''}
@@ -1692,6 +1908,8 @@ function initSync() {
     setSyncStatus('offline');
     closeSyncSocket();
   });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) closeQrScanner(); });
+  window.addEventListener('pagehide', () => closeQrScanner());
   document.addEventListener('visibilitychange', () => {
     if (!state.syncRoom) return;
     if (document.hidden) { if (!syncHiddenAt) syncHiddenAt = Date.now(); return; }
@@ -1757,6 +1975,7 @@ function handleSyncAction(act, v, ev) {
     joinSyncRoom((input && input.value) || pendingJoinCode);
     return true;
   }
+  if (act === 'sync-scan') { openQrScanner(); return true; }
   if (act === 'sync-name-ok') { submitSyncNamePrompt(); return true; }
   if (act === 'sync-name-cancel') {
     modal = null;
