@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v137';
+const APP_VERSION = 'v138';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -75,7 +75,10 @@ const ITEM_CANON_V85 = {
   '南瓜-青如意': '櫛瓜',
   '南瓜 青如意': '櫛瓜',
   '南瓜-黃如意': '黃櫛瓜',
-  '南瓜 黃如意': '黃櫛瓜'
+  '南瓜 黃如意': '黃櫛瓜',
+  /* v138: 韭菜花 (桃農 韭菜-韭菜花) is its own 下半場瓜果 button. */
+  '韭菜-韭菜花': '韭菜花',
+  '韭菜 韭菜花': '韭菜花'
 };
 
 function canonicalItemName(name) {
@@ -1893,6 +1896,7 @@ const LEAFY_PEEL_VARIANT = {
   '油菜-油菜花': 'yellow',
   '韭菜-青頭': 'darkGreen',
   '韭菜-韭菜花': 'paleYellow',
+  '韭菜花': 'paleYellow',
   '韭菜-白頭': 'paleGreen',
   '韭菜-韭菜黃': 'paleYellow',
   '莧菜-白莧菜': 'paleGreen',
@@ -3926,6 +3930,7 @@ function defaultState() {
     itemsMigratedV108: true,
     itemsMigratedV120: true,
     itemsMigratedV129: true,
+    itemsMigratedV138: true,
     dayCutoffHour: DEFAULT_DAY_CUTOFF_HOUR,
     lotsPerMin: DEFAULT_LOTS_PER_MIN,
     lotsPerMinAfternoon: AFTERNOON_LOTS_PER_MIN_DEFAULT,
@@ -4065,6 +4070,9 @@ function loadState() {
     }
     if (!saved.itemsMigratedV129) {
       migrateItemsV129(merged);
+    }
+    if (!saved.itemsMigratedV138) {
+      migrateItemsV138(merged);
     }
     for (const lot of merged.lots) {
       if (!['must', 'watch', 'skip'].includes(lot.priority)) lot.priority = 'watch';
@@ -5801,6 +5809,31 @@ function migrateItemsV129(merged) {
     }
   }
   merged.itemsMigratedV129 = true;
+}
+
+/* v138 (Frank 12/02): 韭菜 and 韭菜花 are 下半場瓜果 buttons (韭菜 was 上半場水菜, 韭菜花
+   was its 細項). Move custom entries, usage counts/log and saved button order from
+   上半場 to 下半場, and fold 韭菜-韭菜花 counts into the new 韭菜花 button.
+   Lots / 備註 / history keep their stored names; those resolve to the new buttons. */
+const CHIVE_V138_NAMES = new Set([
+  '韭菜', '韭菜-青頭', '韭菜-白頭', '韭菜-韭菜黃', '韭菜-韭菜花', '韭菜 韭菜花', '韭菜花', '韭花'
+]);
+function migrateItemsV138(merged) {
+  moveCustomsAndCounts(merged, 'morning', 'afternoon', CHIVE_V138_NAMES);
+  const order = merged.itemOrderByHalf && merged.itemOrderByHalf.morning;
+  if (order && typeof order === 'object') {
+    for (const group of Object.keys(order)) {
+      if (!Array.isArray(order[group])) continue;
+      order[group] = order[group].filter((n) => !CHIVE_V138_NAMES.has(String(n || '').trim()));
+    }
+  }
+  const counts = merged.itemCountsByHalf && merged.itemCountsByHalf.afternoon;
+  const log = merged.itemUseLogByHalf && merged.itemUseLogByHalf.afternoon;
+  for (const from of ['韭菜-韭菜花', '韭菜 韭菜花']) {
+    if (counts) mergeCountKey(counts, from, '韭菜花');
+    if (log) mergeUseLogKey(log, from, '韭菜花');
+  }
+  merged.itemsMigratedV138 = true;
 }
 
 function migrateItemsV108(merged) {
