@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v133';
+const APP_VERSION = 'v134';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -7598,9 +7598,18 @@ function typeDigit(d) {
    Kept per 場次 on this phone only (not synced: each person walks to his own 區). */
 let regionDigits = '';
 const REGION_ONLY_BY_HALF = { afternoon: ['2', '5', '6'] };
+/* v134 (Frank 12/01 「水果不用選區」): 水果 has no 選區 at all — no tag, no picker, the
+   four digits are typed as they are (first digit free). A 區 saved for 水果 before v134
+   is left in storage but ignored. 上半場 / 下半場 unchanged. */
+const REGION_OFF_HALVES = ['fruit'];
+function regionAllowed(half) {
+  const h = half || (state && state.currentHalf);
+  return !REGION_OFF_HALVES.includes(h);
+}
 
 function lotRegion(half) {
   const h = half || (state && state.currentHalf);
+  if (!regionAllowed(h)) return '';
   const map = state && state.lotRegionByHalf;
   const r = map && typeof map === 'object' ? String(map[h] == null ? '' : map[h]) : '';
   return /^[0-9]$/.test(r) ? r : '';
@@ -7643,7 +7652,7 @@ function regionChoices(half) {
 }
 
 function openRegionPicker() {
-  if (rangeMode) return;
+  if (rangeMode || !regionAllowed()) return;
   modal = { type: 'lot-region', half: state.currentHalf };
   buzz(10);
   render();
@@ -7651,6 +7660,7 @@ function openRegionPicker() {
 
 function setLotRegion(d) {
   const half = (modal && modal.half) || state.currentHalf;
+  if (!regionAllowed(half)) { modal = null; render(); return; }
   const v = /^[0-9]$/.test(String(d)) ? String(d) : '';
   if (!state.lotRegionByHalf || typeof state.lotRegionByHalf !== 'object') state.lotRegionByHalf = {};
   state.lotRegionByHalf[half] = v;
@@ -7690,6 +7700,7 @@ function typeRegionDigit(reg, d) {
 }
 
 function noteNumHtml(num) {
+  if (!regionAllowed()) return num ? escapeHtml(num) : '- - - -';
   const reg = lotRegion();
   const tag = `<span class="zone-tag" aria-hidden="true">${reg ? '換區' : '選區'}</span>`;
   if (!reg) return tag + (num ? escapeHtml(num) : '- - - -');
@@ -9872,7 +9883,9 @@ function renderNote() {
         <button type="button" class="btn primary range-ok" data-act="range-ok"${rangeReady() ? '' : ' disabled'}>${escapeHtml(rangeOkLabel)}</button>
       </div>`
     : `<div class="note-head">
-        <div class="num has-rg-tag${num ? '' : ' empty'}${lotRegion() ? ' region-on' : ''}${dupFlash ? ' dup-flash' : ''}" data-act="region-open" role="button" aria-label="${lotRegion() ? '已選 ' + lotRegion() + ' 區，點這裡換區' : '點這裡選區'}">${noteNumHtml(num)}</div>
+        ${regionAllowed()
+          ? `<div class="num has-rg-tag${num ? '' : ' empty'}${lotRegion() ? ' region-on' : ''}${dupFlash ? ' dup-flash' : ''}" data-act="region-open" role="button" aria-label="${lotRegion() ? '已選 ' + lotRegion() + ' 區，點這裡換區' : '點這裡選區'}">${noteNumHtml(num)}</div>`
+          : `<div class="num has-rg-tag no-rg${num ? '' : ' empty'}${dupFlash ? ' dup-flash' : ''}">${noteNumHtml(num)}</div>`}
         <div class="${chipClass}" title="${escapeHtml(machineHintFull || machineHint)}" aria-label="${escapeHtml(machineHintFull || machineHint)}">${iconSvg('target')}<span class="machine-chip-txt">${escapeHtml(machineHint)}</span></div>
       </div>`;
 
