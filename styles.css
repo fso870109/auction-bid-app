@@ -7398,3 +7398,54 @@ html.is-dragging .item-pick {
 .qr-scan-msg.error { color: #ff9a9a; }
 .qr-scan-actions { width: min(100%, 520px); display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
 .qr-scan-actions .btn { width: 100%; min-height: 64px; font-size: 24px; font-weight: 800; }
+
+/* ===== v139 (Frank 12/02 「提示佔空間太大擋住按鈕」「也不要太薄要有提醒效果」):
+   the yellow 復原 toast is one shorter row (about 63% of the old 76px), still bright
+   yellow with big bold text and a clear 復原. Only 復原 takes taps; the rest of the
+   toast lets taps through to the buttons under it. ===== */
+#toast.toast.has-action {
+  height: auto;
+  min-height: 48px;
+  max-height: none;
+  padding: 3px 4px 3px 12px;
+  gap: 8px;
+  border-width: 2px;
+  pointer-events: none;
+}
+#toast.toast.has-action span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+  font-size: 20px;
+  line-height: 1.2;
+}
+#toast.toast.has-action span.wrap2 {
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.12;
+}
+#toast.toast.has-action button {
+  pointer-events: auto;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  min-width: 84px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 21px;
+}
+@media (max-width: 360px) {
+  #toast.toast.has-action { padding: 3px 4px 3px 10px; gap: 6px; }
+  #toast.toast.has-action span { font-size: 18px; }
+  #toast.toast.has-action button { min-width: 72px; font-size: 19px; padding: 0 10px; }
+}
+/* 拍賣中 dock keeps its 52px row; long text may use two lines there instead of being cut. */
+#toast.toast.has-action.dock-live { height: 52px; min-height: 52px; max-height: 52px; padding: 4px 6px 4px 12px; }
+#toast.toast.has-action.dock-live button { height: 44px; min-height: 44px; max-height: 44px; }
+/* the 拍賣中 dock rules carry long :not() chains, so the two-line fallback is forced */
+#toast.toast.has-action span.wrap2 {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: 1.12 !important;
+}

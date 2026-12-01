@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v138';
+const APP_VERSION = 'v139';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -7497,7 +7497,7 @@ function placeActionToast() {
       el.style.bottom = '';
       return;
     }
-    const toastH = Math.max(el.getBoundingClientRect().height || 0, 64);
+    const toastH = Math.max(el.getBoundingClientRect().height || 0, 48);
     const keyTop = overlayKeypad.getBoundingClientRect().top;
     const display = sheet.querySelector('.lot-display');
     const ceiling = display ? Math.min(display.getBoundingClientRect().top, keyTop) : keyTop;
@@ -7538,7 +7538,7 @@ function placeActionToast() {
     return;
   }
 
-  const toastH = Math.max(el.getBoundingClientRect().height || 0, 64);
+  const toastH = Math.max(el.getBoundingClientRect().height || 0, 48);
   let top;
   if (noteHead) {
     const keypad = document.querySelector('.note-screen .keypad');
@@ -7587,6 +7587,7 @@ function paintToast(el) {
   requestAnimationFrame(() => {
     fitToastText();
     placeActionToast();
+    if (toastAction) fitToastText(); // v139: refit once it sits at its final width (拍賣中 dock)
   });
 }
 
@@ -7595,7 +7596,16 @@ function fitToastText() {
   if (!label) return;
   const bar = label.closest('#toast');
   if (bar && bar.classList.contains('has-action')) {
+    /* v139 (Frank 12/02): the 復原 toast is one shorter row. Keep the text big; only if it
+       still does not fit (narrow phone, large font) go a little smaller, then two lines. */
     label.style.fontSize = '';
+    label.classList.remove('wrap2');
+    let size = parseFloat(getComputedStyle(label).fontSize) || 20;
+    while (size > 17 && label.scrollWidth > label.clientWidth + 0.5) {
+      size -= 0.5;
+      label.style.fontSize = size + 'px';
+    }
+    if (label.scrollWidth > label.clientWidth + 0.5) label.classList.add('wrap2');
     return;
   }
   label.style.fontSize = '';
