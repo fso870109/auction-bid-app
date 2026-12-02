@@ -9779,6 +9779,14 @@ function syncMachinePickAnim() {
   }
   const want = shouldShowMachinePick();
   const reduce = typeof reducedMotion === 'function' && reducedMotion();
+  // v141: the 台 row scrolls sideways on narrow phones; keep the lit 台 (e.g. 第三台 for 6xxx) in view.
+  const litBtn = want ? slot.querySelector('.machine-pick button.on') : null;
+  if (litBtn) {
+    const row = litBtn.parentElement;
+    const l = litBtn.offsetLeft - row.offsetLeft, r = l + litBtn.offsetWidth;
+    if (r > row.scrollLeft + row.clientWidth) row.scrollLeft = r - row.clientWidth + 6;
+    else if (l < row.scrollLeft) row.scrollLeft = Math.max(0, l - 6);
+  }
 
   function snap(open) {
     slot.classList.add('no-motion');
