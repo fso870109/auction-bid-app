@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v139';
+const APP_VERSION = 'v140';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4211,6 +4211,21 @@ function machinesMatching(num, half) {
   return state.machines[half].filter((m) => rangesOf(m, num).length > 0);
 }
 
+/* v140 (Frank 12/02 「5000多號…一般是在左邊那一台開始打」): a number two 台 share whose
+   first digit is listed here goes to the left one (first in this 場's 台 list = the left
+   column on 拍賣中, 第一台 by default) instead of asking 「請選擇台別」. The 台 buttons still
+   open under the number with that 台 lit, so a tap on the other one switches before it is
+   saved; afterwards 移到別台 in the lot sheet. 6xxx is not listed: it still asks. */
+const LEFT_DEFAULT_LEADS = { afternoon: ['5'] };
+
+function leftDefaultMachineId(num, half) {
+  const h = half || state.currentHalf;
+  const leads = LEFT_DEFAULT_LEADS[h];
+  if (!leads || !leads.includes(String(num).charAt(0)) || String(num).length !== 4) return '';
+  const hits = machinesMatching(num, h);
+  return hits.length > 1 ? hits[0].id : '';
+}
+
 function detectMachineId(num, half) {
   if (draftMachineId) {
     const found = machineById(draftMachineId, half);
@@ -4232,6 +4247,8 @@ function detectMachineId(num, half) {
     };
     const ranked = hits.slice().sort((a, b) => width(a) - width(b));
     if (width(ranked[0]) < width(ranked[1])) return ranked[0].id;
+    const left = leftDefaultMachineId(num, half);
+    if (left) return left;
   }
   return null;
 }
@@ -7896,6 +7913,7 @@ function lotByHtml(lot) {
 }
 
 function commitLot(num, machineId, half) {
+  const pickedMachine = !!draftMachineId;
   const lot = {
     id: uid(),
     day: state.day,
@@ -7935,8 +7953,9 @@ function commitLot(num, machineId, half) {
   itemTargetId = lot.id;
   itemTargetAuto = true;
   saveState();
+  const leftAuto = !pickedMachine && leftDefaultMachineId(num, half) === machineId;
   const savedLabel = lot.item
-    ? `已存 ${lot.number}　${lot.item}`
+    ? `已存 ${lot.number}　${lot.item}` + (leftAuto ? `（${(machineNameOf(lot).match(/^第[一二三四五六七八九]台/) || [machineNameOf(lot)])[0]}）` : '')
     : `已存 ${num}　${machineNameOf(lot)}`;
   offerUndo({ kind: 'range-add', lots: [lot] }, savedLabel);
   if (!maybeRangeAlert(lot)) buzz(26);
@@ -9734,7 +9753,10 @@ function shouldShowMachinePick() {
   if (!state || showSettings || state.tab !== 'note') return false;
   if (showMachinePicker) return true;
   const parsed = draftNum ? parseInt(draftNum, 10) : null;
-  return parsed != null && Number.isFinite(parsed) && !detectMachineId(parsed, state.currentHalf);
+  if (parsed == null || !Number.isFinite(parsed)) return false;
+  // v140: a shared number defaulted to the left 台 keeps the 台 buttons open to switch.
+  if (!draftMachineId && leftDefaultMachineId(parsed, state.currentHalf)) return true;
+  return !detectMachineId(parsed, state.currentHalf);
 }
 
 let machinePickWasOpen = false;
@@ -9830,6 +9852,11 @@ function renderNote() {
     } else if (hits.length === 1) {
       machineHint = columnTitle(hits[0], state.currentHalf);
       machineHintFull = hits[0].name;
+    } else if (hits.length > 1 && leftDefaultMachineId(parsed, state.currentHalf)) {
+      // v140: shared 5xxx goes to the left 台 unless the other one is tapped below.
+      const left = machineById(leftDefaultMachineId(parsed, state.currentHalf), state.currentHalf);
+      machineHint = left ? columnTitle(left, state.currentHalf) : '請選台';
+      machineHintFull = (left ? left.name : '') + '（預設左邊那台，可點下面換台）';
     } else if (hits.length > 1) {
       machineHint = '請選台';
       machineHintFull = '有多台符合，請選台';
@@ -9903,10 +9930,12 @@ function renderNote() {
     })
     .join('');
 
+  const draftParsed = draftNum ? parseInt(draftNum, 10) : NaN;
+  const litMachineId = draftMachineId || (Number.isFinite(draftParsed) ? leftDefaultMachineId(draftParsed, state.currentHalf) : '');
   const machineBtns = (state.machines[state.currentHalf] || [])
     .map(
       (m) =>
-        `<button type="button" class="${draftMachineId === m.id ? 'on' : ''}" data-act="pick-machine" data-id="${m.id}">${escapeHtml(m.name)}</button>`
+        `<button type="button" class="${litMachineId === m.id ? 'on' : ''}" data-act="pick-machine" data-id="${m.id}">${escapeHtml(m.name)}</button>`
     )
     .join('');
   const picker = `<div class="machine-pick-slot is-closed" id="machine-pick-slot" aria-hidden="true">
