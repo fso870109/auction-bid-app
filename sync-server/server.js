@@ -33,7 +33,9 @@ if (!process.env.SYNC_SECRET) {
   console.log('SYNC_SECRET not set; using a process-local key (restore tickets will not survive restarts)');
 }
 
-const SERVER_VERSION = 'v145';
+const SERVER_VERSION = 'v146';
+const OUTAGE_FROM = Date.parse('2026-12-03T16:55:00Z'); // 12/4 00:55 Taipei: free Key Value restarted (rooms wiped)
+const OUTAGE_TO = Date.parse('2026-12-03T19:03:00Z');   // 12/4 03:03 Taipei: v145 server live
 const rooms = new Map();
 let redis = null;
 
@@ -283,6 +285,25 @@ function restoreTicketOk(code, deviceId, role, ticket) {
   }
 }
 
+/* v146: one short line per login / join / restore outcome, so a phone that cannot
+   connect can be found in the Render log. Never logs secrets: the room is a 6-char
+   hash of its code, the phone the first 4 chars of its id. */
+function roomTag(code) {
+  return code ? crypto.createHash('sha256').update('tag:' + code).digest('hex').slice(0, 6) : '-';
+}
+function uaTag(ua) {
+  ua = String(ua || '');
+  const os = /iPhone|iPad/.test(ua) ? 'ios' : (/Android/.test(ua) ? 'android' : (/Windows|Macintosh|Linux/.test(ua) ? 'desktop' : 'other'));
+  return os + (/; wv\)/.test(ua) ? '-wv' : '');
+}
+function slog(kind, code, deviceId, outcome, extra) {
+  try {
+    const e = extra || {};
+    console.log('[' + kind + '] room=' + roomTag(code) + ' dev=' + String(deviceId || '-').slice(0, 4) + ' ' + outcome +
+      (e.v ? ' v=' + String(e.v).slice(0, 8) : '') + (e.ua ? ' ua=' + e.ua : '') + (e.n != null ? ' n=' + e.n : ''));
+  } catch { /* ignore */ }
+}
+
 /* v145: a restore ticket (owner or member) proves this phone was in the room. */
 function ticketRole(code, deviceId, ticket) {
   if (!ticket || !deviceId) return '';
@@ -474,6 +495,9 @@ async function loadRoomFromStore(code) {
           room.pending = data.pending || {};
           room.provisionalOwner = !!data.provisionalOwner;
           room.rebuiltAt = data.rebuiltAt || 0;
+          // v146: rooms recreated by the old owner-only restore during the 12/4 01:00–03:03
+          // (Taipei) outage were not marked; treat them as rebuilt so the other phones get back in.
+          if (!room.rebuiltAt && room.createdAt >= OUTAGE_FROM && room.createdAt <= OUTAGE_TO) room.rebuiltAt = room.createdAt;
           room.snap = data.snap;
         } else if (data && data.lots) {
           // Legacy snapshot-only record (old 6-digit rooms)
@@ -678,15 +702,18 @@ const server = http.createServer(async (req, res) => {
       const code = String((body && body.code) || '');
       const deviceId = body && body.deviceId;
       const tRole = isSecret(code) ? ticketRole(code, deviceId, body && body.restoreToken) : '';
-      if (!tRole && isLocked(ip, deviceId)) { json(res, 429, { error: RETRY_ERROR }); return; }
+      const lx = { v: body && body.appVersion, ua: uaTag(req.headers['user-agent']) };
+      if (!tRole && isLocked(ip, deviceId)) { slog('join', code, deviceId, 'locked', lx); json(res, 429, { error: RETRY_ERROR }); return; }
       if (!isSecret(code) || isLegacyCode(code)) {
         recordFail(ip, deviceId);
+        slog('join', code, deviceId, 'bad-code', lx);
         json(res, 403, { error: JOIN_ERROR });
         return;
       }
       let room = await loadRoom(code);
       if (room && room.legacy) {
         recordFail(ip, deviceId, true);
+        slog('join', code, deviceId, 'legacy', lx);
         json(res, 403, { error: JOIN_ERROR });
         return;
       }
@@ -696,6 +723,7 @@ const server = http.createServer(async (req, res) => {
         const tok = readmitDevice(room, deviceId, body, tRole);
         await persistRoom(code);
         recordSuccess(ip, deviceId);
+        slog('join', code, deviceId, 'rebuilt-room', lx);
         const role = deviceId === room.ownerDeviceId ? 'owner' : 'member';
         json(res, 200, membershipPayload(room, deviceId, {
           deviceToken: tok,
@@ -707,6 +735,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (!room) {
         recordFail(ip, deviceId, true);
+        slog('join', code, deviceId, 'no-room', lx);
         json(res, 403, { error: JOIN_ERROR });
         return;
       }
@@ -715,15 +744,22 @@ const server = http.createServer(async (req, res) => {
       const known = deviceId && room.devices[deviceId];
       // Phones still on v144 send no ticket: inside a day after a rebuild, a reconnecting
       // phone (it sends its old device token; a fresh invite does not) also comes back.
+      /* v146: a phone the room already knows as approved, whose saved token no longer
+         matches (its join answer was lost while the server woke up, or another phone
+         rebuilt the record), is taken back instead of being turned into a new 3rd-phone
+         request that waits for approval (and loses its approval). */
+      const tokenLost = !tRole && known && known.approved && !known.revoked && !tokenOk(known, body.deviceToken) &&
+        typeof body.deviceToken === 'string' && body.deviceToken.length >= 16;
       const rebuiltGrace = !tRole && !known && room.rebuiltAt && Date.now() - room.rebuiltAt < 24 * 60 * 60 * 1000 &&
         goodDeviceId(deviceId) && typeof body.deviceToken === 'string' && body.deviceToken.length >= 16;
-      if ((tRole || rebuiltGrace) && !(known && known.revoked) && !(known && known.approved && tokenOk(known, body.deviceToken)) && approvedCount(room) < MAX_DEVICES) {
+      if ((tRole || rebuiltGrace || tokenLost) && !(known && known.revoked) && !(known && known.approved && tokenOk(known, body.deviceToken)) && approvedCount(room) < MAX_DEVICES) {
         const tok = readmitDevice(room, deviceId, body, tRole);
         const merged = mergeIncoming(room, body);
         await persistRoom(code);
         recordSuccess(ip, deviceId);
         if (merged.length) broadcast(room, null, { type: 'ops', ops: merged, from: deviceId });
         broadcast(room, null, { type: 'devices', devices: publicDevices(room, ''), pending: publicPending(room) });
+        slog('join', code, deviceId, 'readmit:' + (tRole ? 'ticket-' + tRole : (tokenLost ? 'token-lost' : 'rebuilt-grace')), lx);
         const role = deviceId === room.ownerDeviceId ? 'owner' : 'member';
         json(res, 200, membershipPayload(room, deviceId, {
           deviceToken: tok,
@@ -742,6 +778,7 @@ const server = http.createServer(async (req, res) => {
         await persistRoom(code);
         if (merged.length) broadcast(room, null, { type: 'ops', ops: merged, from: deviceId });
         recordSuccess(ip, deviceId);
+        slog('join', code, deviceId, 'rejoin-ok', lx);
         const role = deviceId === room.ownerDeviceId ? 'owner' : 'member';
         json(res, 200, membershipPayload(room, deviceId, {
           snapshot: room.snap,
@@ -751,7 +788,27 @@ const server = http.createServer(async (req, res) => {
       }
       // Rejoin of a still-pending request
       if (deviceId && room.devices[deviceId] && tokenOk(room.devices[deviceId], body.deviceToken) && !room.devices[deviceId].approved && !room.devices[deviceId].revoked) {
-        const reqId = Object.keys(room.pending).find((id) => room.pending[id].deviceId === deviceId);
+        prunePending(room);
+        let reqId = Object.keys(room.pending).find((id) => room.pending[id].deviceId === deviceId);
+        if (!reqId && approvedCount(room) < AUTO_APPROVE_DEVICES) {
+          // v146: the room has a free place again - let it in (it had been waiting with no request left).
+          const tok = readmitDevice(room, deviceId, body, '');
+          await persistRoom(code);
+          broadcast(room, null, { type: 'devices', devices: publicDevices(room, ''), pending: publicPending(room) });
+          slog('join', code, deviceId, 'pending->approved', lx);
+          json(res, 200, membershipPayload(room, deviceId, { deviceToken: tok, snapshot: room.snap, restoreToken: ticketFor(room, code, deviceId) }));
+          return;
+        }
+        if (!reqId && Object.keys(room.pending).length < MAX_PENDING) {
+          // v146: its request had expired (10 min) and the owner never saw it again; the phone
+          // waited for ever. Ask the owner again.
+          reqId = newId();
+          const nm = sanitizeName((body && body.name) || room.devices[deviceId].name);
+          room.pending[reqId] = { deviceId, createdAt: Date.now(), name: nm };
+          await persistRoom(code);
+          broadcast(room, null, { type: 'join-request', request: { requestId: reqId, deviceId, name: nm, createdAt: Date.now() } });
+        }
+        slog('join', code, deviceId, 'pending', lx);
         json(res, 200, { status: 'pending', requestId: reqId || '', deviceId, code: room.secret, label: room.label });
         return;
       }
@@ -761,6 +818,7 @@ const server = http.createServer(async (req, res) => {
         const merged = mergeIncoming(room, body);
         await persistRoom(code);
         recordSuccess(ip, dev.deviceId);
+        slog('join', code, dev.deviceId, 'auto-approved', lx);
         if (merged.length) broadcast(room, null, { type: 'ops', ops: merged, from: dev.deviceId });
         broadcast(room, null, { type: 'devices', devices: publicDevices(room, ''), pending: publicPending(room) });
         json(res, 200, membershipPayload(room, dev.deviceId, {
@@ -772,6 +830,7 @@ const server = http.createServer(async (req, res) => {
       }
       // Room full: pending approval
       if (Object.keys(room.pending).length >= MAX_PENDING) {
+        slog('join', code, deviceId, 'pending-full', lx);
         json(res, 403, { error: JOIN_ERROR });
         return;
       }
@@ -782,6 +841,7 @@ const server = http.createServer(async (req, res) => {
       room.devices[id] = { tokenHash: hashToken(tok), approved: false, revoked: false, joinedAt: Date.now(), name: joinName };
       room.pending[requestId] = { deviceId: id, createdAt: Date.now(), name: joinName };
       await persistRoom(code);
+      slog('join', code, id, 'new-request', lx);
       broadcast(room, null, { type: 'join-request', request: { requestId, deviceId: id, name: joinName, createdAt: Date.now() } });
       json(res, 200, { status: 'pending', requestId, deviceId: id, deviceToken: tok, code: room.secret, label: room.label });
       return;
@@ -796,6 +856,7 @@ const server = http.createServer(async (req, res) => {
       const tRole = isSecret(code) ? ticketRole(code, deviceId, body && body.restoreToken) : '';
       if (!tRole && isLocked(ip, deviceId)) { json(res, 429, { error: RETRY_ERROR }); return; }
       if (!isSecret(code) || !deviceId || !tRole) {
+        slog('restore', code, deviceId, 'bad-ticket', { ua: uaTag(req.headers['user-agent']) });
         recordFail(ip, deviceId, isSecret(code));
         json(res, 403, { error: JOIN_ERROR });
         return;
@@ -971,6 +1032,7 @@ wss.on('connection', (ws, req) => {
   ws.roomCode = '';
   ws.deviceId = '';
   ws.originOk = originAllowed(req.headers.origin || '');
+  ws.ua = uaTag(req.headers['user-agent']);
   ws.gpDay = '';
 
   ws.on('message', async (buf) => {
@@ -979,6 +1041,10 @@ wss.on('connection', (ws, req) => {
     try { msg = JSON.parse(String(buf)); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
 
+    if (msg.type === 'gp-sub' && !ws.gpLogged) {
+      ws.gpLogged = true; // v146: shows a phone reached the server at all (every open app subscribes)
+      console.log('[open] ua=' + ws.ua + ' origin=' + (ws.originOk ? 'ok' : 'BAD'));
+    }
     if (msg.type === 'gp-sub' || msg.type === 'gp-set') {
       try { await gpHandle(ws, ip, msg); } catch (err) { console.error('gp', err && err.message); }
       return;
@@ -988,8 +1054,10 @@ wss.on('connection', (ws, req) => {
     if (msg.type === 'auth') {
       const code = String(msg.code || '');
       const deviceId = msg.deviceId;
-      if (isLocked(ip, deviceId)) { send(ws, { type: 'error', error: RETRY_ERROR }); ws.close(4408, 'locked'); return; }
+      const lx = { v: msg.appVersion, ua: ws.ua };
+      if (isLocked(ip, deviceId)) { slog('auth', code, deviceId, 'locked', lx); send(ws, { type: 'error', error: RETRY_ERROR }); ws.close(4408, 'locked'); return; }
       if (!isSecret(code) || isLegacyCode(code)) {
+        slog('auth', code, deviceId, 'bad-code', lx);
         recordFail(ip, deviceId);
         send(ws, { type: 'error', error: JOIN_ERROR });
         ws.close(4403, 'auth');
@@ -999,6 +1067,7 @@ wss.on('connection', (ws, req) => {
       const rec = room && !room.legacy && deviceId ? room.devices[deviceId] : null;
       if (!room || !rec || !tokenOk(rec, msg.token) || rec.revoked) {
         // v145: count against this phone only; it now rejoins over HTTP and rebuilds/readmits.
+        slog('auth', code, deviceId, !room ? 'no-room' : (!rec ? 'unknown-phone' : (rec.revoked ? 'removed' : 'token-mismatch')), lx);
         recordFail(ip, deviceId, true);
         send(ws, { type: 'error', error: JOIN_ERROR });
         ws.close(4403, 'auth'); // 4403 = "join again" for every app version
@@ -1019,12 +1088,14 @@ wss.on('connection', (ws, req) => {
       if (typeof msg.platform === 'string') rec.platform = msg.platform.slice(0, 40);
       if (typeof msg.name === 'string' && msg.name.trim()) rec.name = sanitizeName(msg.name);
       if (!rec.approved) {
+        slog('auth', code, deviceId, 'pending', lx);
         ws.authed = false;
         ws.pending = true;
         send(ws, { type: 'hello', status: 'pending', label: room.label, deviceId });
         return;
       }
       ws.authed = true;
+      slog('auth', code, deviceId, 'ok', Object.assign({ n: room.clients.size }, lx));
       const role = deviceId === room.ownerDeviceId ? 'owner' : 'member';
       broadcast(room, ws, { type: 'devices', devices: publicDevices(room, ''), pending: publicPending(room) });
       send(ws, {
