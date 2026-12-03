@@ -1055,7 +1055,9 @@ wss.on('connection', (ws, req) => {
       const code = String(msg.code || '');
       const deviceId = msg.deviceId;
       const lx = { v: msg.appVersion, ua: ws.ua };
-      if (isLocked(ip, deviceId)) { slog('auth', code, deviceId, 'locked', lx); send(ws, { type: 'error', error: RETRY_ERROR }); ws.close(4408, 'locked'); return; }
+      // v146: only the IP-wide guessing lock (malformed codes) blocks a login. A phone with a real
+      // room secret was locked per-phone after 5 refusals and then could not even be rescued.
+      if (lockedUntil(bucketKey(ip, '')) > 0) { slog('auth', code, deviceId, 'locked', lx); send(ws, { type: 'error', error: RETRY_ERROR }); ws.close(4408, 'locked'); return; }
       if (!isSecret(code) || isLegacyCode(code)) {
         slog('auth', code, deviceId, 'bad-code', lx);
         recordFail(ip, deviceId);
@@ -1093,7 +1095,6 @@ wss.on('connection', (ws, req) => {
       if (!room || !rec || !tokenOk(rec, msg.token) || rec.revoked) {
         // v145: count against this phone only; it now rejoins over HTTP and rebuilds/readmits.
         slog('auth', code, deviceId, !room ? 'no-room' : (!rec ? 'unknown-phone' : (rec.revoked ? 'removed' : 'token-mismatch')), lx);
-        recordFail(ip, deviceId, true);
         send(ws, { type: 'error', error: JOIN_ERROR });
         ws.close(4403, 'auth'); // 4403 = "join again" for every app version
         return;
