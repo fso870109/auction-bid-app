@@ -27,6 +27,13 @@ let remoteFlash = {};
 let pendingJoinCode = '';
 let lastSyncError = '';
 let shownJoinRequestId = '';
+/* v146: why this phone is not in sync, in plain words, for 設定 → 同步檢查. */
+let syncLastProblem = '';   // last thing that went wrong (kept until the phone is back in sync)
+let syncLastProblemAt = 0;
+function noteSyncProblem(text) {
+  syncLastProblem = text;
+  syncLastProblemAt = Date.now();
+}
 /* v107 liveness: a phone that slept or switched Wi-Fi/4G can keep a socket that
    still says OPEN but never delivers anything. Track the last frame we got and
    probe/replace silent sockets, so the other phone's entries keep arriving. */
@@ -966,6 +973,7 @@ async function ensureRoomOnServer() {
         restoreToken: state.syncRestoreToken || undefined,
         label: state.syncLabel || undefined,
         name: currentSyncName() || undefined,
+        appVersion: syncAppVersion(),
         snapshot: stampedSnapshot()
       }),
       signal: AbortSignal.timeout(8000)
@@ -975,12 +983,15 @@ async function ensureRoomOnServer() {
       applyMembership(data);
       persistSyncState();
       syncNeedJoin = false;
+      if (data.status === 'pending') noteSyncProblem('等待房間建立者在他的手機上按「允許」');
       return true;
     }
     if (res.status === 429) {
       lastSyncError = data.error || '請稍後再試';
+      noteSyncProblem('伺服器暫時擋住這支手機（試太多次），稍後會自動再試');
       return false;
     }
+    noteSyncProblem('伺服器不讓這支手機回到房間（' + res.status + '）');
     // v145: any phone with a ticket may restore (was owner only: a wiped room stayed dead while the owner's phone was off).
     if (state.syncRestoreToken) {
       const cr = await fetch(syncBase() + '/api/rooms/restore', {
@@ -1006,7 +1017,8 @@ async function ensureRoomOnServer() {
       }
     }
     return false;
-  } catch {
+  } catch (err) {
+    noteSyncProblem(navigator.onLine === false ? '手機沒有網路' : '連不到同步伺服器（可能正在醒來，約 1 分鐘）');
     return false;
   }
 }
@@ -1124,6 +1136,7 @@ function openSyncSocket() {
     }
     if (msg.type === 'hello') {
       if (msg.status === 'pending') {
+        noteSyncProblem('等待房間建立者在他的手機上按「允許」');
         state.syncPending = true;
         if (msg.label) state.syncLabel = msg.label;
         persistSyncState();
@@ -1134,6 +1147,7 @@ function openSyncSocket() {
       ws._authed = true;
       state.syncPending = false;
       lastSyncError = ''; // v145: a stale 無法加入 stayed in 設定 after the phone was back in sync
+      syncLastProblem = '';
       applyMembership({
         label: msg.label,
         role: msg.role,
@@ -1217,6 +1231,21 @@ function openSyncSocket() {
       if (typeof render === 'function') render();
     } else if (msg.type === 'error') {
       lastSyncError = msg.error || '同步失敗';
+      /* v146: the login was refused. Act on this message, not on the close code that
+         follows it: in the field that close came late, the socket had already been
+         replaced and its handler unhooked, so the phone never re-joined (looped on
+         login → refused, 12/4 03:00–03:30). */
+      if (!ws._authed && syncWs === ws) {
+        const locked = /稍後/.test(lastSyncError);
+        if (!locked) {
+          syncNeedJoin = true;
+          noteSyncProblem('伺服器不認得這支手機的登入，正在重新加入房間');
+        } else {
+          noteSyncProblem('伺服器暫時擋住這支手機（試太多次），稍後會自動再試');
+        }
+        closeSyncSocket();
+        scheduleReconnect(locked ? 8000 : 800);
+      }
     }
   };
   ws.onclose = (ev) => {
@@ -1228,9 +1257,17 @@ function openSyncSocket() {
     if (ws._gone) return;
     if (state && state.syncRoom && !isLegacyRoom(state.syncRoom)) {
       setSyncStatus(state.syncPending ? 'pending' : 'offline');
-      if (ev && (ev.code === 4403 || ev.code === 4404)) syncNeedJoin = true; // server does not know us / room gone: join again
+      if (ev && (ev.code === 4403 || ev.code === 4404)) {
+        syncNeedJoin = true; // server does not know us / room gone: join again
+        noteSyncProblem('伺服器不認得這支手機的登入，正在重新加入房間');
+      } else if (ev && ev.code !== 4408 && !ws._authed) {
+        noteSyncProblem(navigator.onLine === false ? '手機沒有網路' : '連不到同步伺服器（可能正在醒來，約 1 分鐘）');
+      } else if (ev && ev.code !== 4408) {
+        noteSyncProblem('連線中斷，正在重新連線');
+      }
       if (ev && ev.code === 4408) {
         lastSyncError = '請稍後再試';
+        noteSyncProblem('伺服器暫時擋住這支手機（試太多次），稍後會自動再試');
         scheduleReconnect(8000);
       } else {
         scheduleReconnect();
@@ -1762,6 +1799,7 @@ function renderSyncSettings() {
         <div class="sync-code">${escapeHtml(state.syncLabel || '……')}</div>
         <div class="sync-pill pending" style="position:static;margin:8px auto 0">${escapeHtml(syncStatusLabel())}</div>
       </div>
+      ${renderSyncDiag()}
       <button type="button" class="btn danger" style="width:100%;margin-top:8px" data-act="sync-leave">取消申請</button>
       ${lastSyncError ? `<p class="empty-hint" style="text-align:left;color:#ff8a8a">${escapeHtml(lastSyncError)}</p>` : ''}
     </div>`;
@@ -1869,6 +1907,8 @@ function renderSyncDiag() {
   const rows = [
     ['房間', (state.syncLabel || '') + '（' + shortCode + '）'],
     ['連線', syncSocketAlive() ? '已連上' : '未連上'],
+    ['原因', syncReasonText() + (syncLastProblem && syncLastProblemAt && !(syncSocketAlive() && currentStatus() !== 'offline') ? '（' + syncClock(syncLastProblemAt) + '）' : '')],
+    ['這支手機代號', String(state.syncDeviceId || '—').slice(0, 4)],
     ['隊友在線', peers.length ? onlinePeers + ' / ' + peers.length + ' 支' : '還沒有隊友加入'],
     ['最後收到隊友資料', syncLastRemoteAt ? syncClock(syncLastRemoteAt) : '這次開啟後還沒有'],
     ['最後和伺服器通訊', syncLastRxAt ? syncClock(syncLastRxAt) : '—'],
@@ -1880,7 +1920,30 @@ function renderSyncDiag() {
     ? `<p class="sync-warn">${escapeHtml(old.map(devicePublicName).join('、'))} 的版本太舊。請在那支手機打開「設定」按「檢查更新」；iPhone 若還是舊版，刪掉主畫面圖示，用 Safari 打開連結重新加入主畫面。</p>`
     : '';
   return `<h3 class="sync-sub">同步檢查</h3>
-    <div class="sync-diag">${rows.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join('')}</div>${warn}`;
+    <div class="sync-diag">${rows.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join('')}</div>${warn}
+    <button type="button" class="btn primary" style="width:100%;margin-top:8px" data-act="sync-retry">立即重新連線</button>`;
+}
+
+/* v146: 設定 → 同步檢查「立即重新連線」: drop the socket and log in again from the start
+   (the same full re-join the app does when the server no longer knows this phone). */
+function retrySyncNow() {
+  if (!state || !state.syncRoom) return;
+  lastSyncError = '';
+  syncNeedJoin = true;
+  syncConnecting = false;
+  closeSyncSocket();
+  clearTimeout(syncTimer);
+  setSyncStatus(state.syncPending ? 'pending' : 'connecting');
+  toast('重新連線中…');
+  connectSync();
+  if (typeof render === 'function') render();
+}
+
+function syncReasonText() {
+  if (!navigator.onLine) return '手機沒有網路';
+  if (state.syncPending) return '等待房間建立者在他的手機上按「允許」';
+  if (syncSocketAlive() && currentStatus() !== 'offline') return '正常';
+  return syncLastProblem || lastSyncError || (syncConnecting ? '正在連線' : '正在連線（若一直如此，按下面「立即重新連線」）');
 }
 
 function renderSyncPill() {
@@ -2012,6 +2075,7 @@ function handleSyncAction(act, v, ev) {
     });
     return true;
   }
+  if (act === 'sync-retry') { retrySyncNow(); return true; }
   if (act === 'sync-leave') { leaveSyncRoom(); return true; }
   if (act === 'sync-copy-code') { copyRoomCode(); return true; }
   if (act === 'sync-copy-link') { copyRoomLink(); return true; }

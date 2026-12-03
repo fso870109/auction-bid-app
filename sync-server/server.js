@@ -1063,8 +1063,33 @@ wss.on('connection', (ws, req) => {
         ws.close(4403, 'auth');
         return;
       }
-      const room = await loadRoom(code);
-      const rec = room && !room.legacy && deviceId ? room.devices[deviceId] : null;
+      let room = await loadRoom(code);
+      let rec = room && !room.legacy && deviceId ? room.devices[deviceId] : null;
+      /* v146: phones on v144/v145 never got to their HTTP re-join in the field: the server's
+         close (4403) reached them late, the app had already replaced the socket and
+         unhooked its handler, so it logged in, was refused and logged in again for ever
+         (Frank's phone 12/4 03:24). The login itself now does the rescue the re-join would
+         have done: rebuild a lost room, or take back a phone the room should know. The
+         phone then uploads its own data after the hello (reconcile). */
+      if (!(room && room.legacy) && !(rec && rec.approved && !rec.revoked && tokenOk(rec, msg.token))) {
+        const tRole = ticketRole(code, deviceId, msg.restoreToken);
+        const hasTok = goodDeviceId(deviceId) && typeof msg.token === 'string' && msg.token.length >= 16;
+        let how = '';
+        if (!room && hasTok) {
+          room = rebuildRoom(code, { name: msg.name }, tRole);
+          how = 'rebuilt-room';
+        } else if (room && hasTok && !(rec && rec.revoked) && (rec ? true : approvedCount(room) < MAX_DEVICES)) {
+          if (tRole) how = 'ticket-' + tRole;
+          else if (!rec && room.rebuiltAt && Date.now() - room.rebuiltAt < 24 * 60 * 60 * 1000) how = 'rebuilt-grace';
+          else if (rec && rec.approved && !tokenOk(rec, msg.token)) how = 'token-lost';
+        }
+        if (how) {
+          readmitDevice(room, deviceId, { deviceToken: msg.token, name: msg.name }, tRole);
+          await persistRoom(code);
+          rec = room.devices[deviceId];
+          slog('auth', code, deviceId, 'rescued:' + how, lx);
+        }
+      }
       if (!room || !rec || !tokenOk(rec, msg.token) || rec.revoked) {
         // v145: count against this phone only; it now rejoins over HTTP and rebuilds/readmits.
         slog('auth', code, deviceId, !room ? 'no-room' : (!rec ? 'unknown-phone' : (rec.revoked ? 'removed' : 'token-mismatch')), lx);
