@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v143';
+const APP_VERSION = 'v144';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -3221,6 +3221,26 @@ function renderSizeChips(current, opts) {
   </div>`;
 }
 
+/* v144: 分區 of a 備註 item, from the same catalog the 選品項 tabs use (醃製 sits with 瓜果 there). */
+const PLAN_CAT_ORDER = ['水果', '大宗', '水菜', '瓜果', '其他'];
+const PLAN_CAT_CLASS = { 水果: 'fruit', 大宗: 'bulk', 水菜: 'leafy', 瓜果: 'gourd', 其他: 'other' };
+function planCategoryOf(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return '其他';
+  const parsed = typeof parsePlanItemText === 'function' ? parsePlanItemText(raw) : { name: raw };
+  const tries = [canonicalItemKey(raw), parsed && parsed.name, raw];
+  let crop = null;
+  for (const t of tries) {
+    if (t && (crop = findCrop(t))) break;
+  }
+  if (!crop) return '其他';
+  if (halfFromCatalogKey(crop.h) === 'fruit') return '水果';
+  if (crop.g === '大宗' || crop.g === '水菜' || crop.g === '瓜果') return crop.g;
+  if (crop.g === '醃製') return '瓜果';
+  for (const t of PLAN_GRID_TABS) if (t.groups && t.groups.includes(crop.g)) return t.label;
+  return '其他';
+}
+
 function renderPlanScreen() {
   if (!planOpen) return '';
   const today = todayStr();
@@ -3262,12 +3282,24 @@ function renderPlanScreen() {
   };
   /* v123: inside each section, 交貨 first then 零賣, each under its own heading.
      Only the display is grouped; planItems order and data stay as they are. */
+  /* v144 (Frank 12/03 「要買的品項做分區，比如大宗、水菜、瓜果」): inside 交貨／零賣, rows are
+     shown under 分區 subheads (水果・大宗・水菜・瓜果, same order as the 選品項 tabs; anything not in
+     the item list under 其他). Display only: order inside a 分區 is the existing order, and
+     planItems data / sync are unchanged, so old notes show as before, just grouped. */
+  const catBlocks = (sub, kind) => {
+    const by = new Map(PLAN_CAT_ORDER.map((c) => [c, []]));
+    for (const p of sub) by.get(planCategoryOf(p.text)).push(p);
+    return PLAN_CAT_ORDER.filter((c) => by.get(c).length).map((c) => `<div class="plan-cat plan-cat-${PLAN_CAT_CLASS[c]}">
+          <h4 class="plan-cat-head"><b>${c}</b><span>${by.get(c).length}</span></h4>
+          ${by.get(c).map((p) => row(p, kind)).join('')}
+        </div>`).join('');
+  };
   const purposeGroups = (list, kind) => ['delivery', 'retail'].map((pur) => {
     const sub = list.filter((p) => planPurposeOf(p) === pur);
     const label = pur === 'delivery' ? '交貨' : '零賣';
     return `<div class="plan-group ${pur}">
         <h3 class="plan-group-head ${pur}">${label}${sub.length ? `<span>${sub.length}</span>` : ''}</h3>
-        ${sub.length ? sub.map((p) => row(p, kind)).join('') : '<div class="plan-group-empty">沒有項目</div>'}
+        ${sub.length ? catBlocks(sub, kind) : '<div class="plan-group-empty">沒有項目</div>'}
       </div>`;
   }).join('');
   const section = (title, hint, list, kind) => {

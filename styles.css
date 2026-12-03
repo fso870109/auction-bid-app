@@ -7449,3 +7449,24 @@ html.is-dragging .item-pick {
   text-overflow: clip !important;
   line-height: 1.12 !important;
 }
+
+/* v144: 備註 分區 subheads (水果・大宗・水菜・瓜果・其他) inside 交貨／零賣. Rows and buttons unchanged. */
+.plan-cat { margin: 2px 0 4px; }
+.plan-cat-head {
+  display: flex; align-items: center; gap: 8px;
+  margin: 8px 0 2px 6px; padding: 0;
+  font-size: 18px; line-height: 1.2; font-weight: 900; letter-spacing: 0.06em;
+}
+.plan-cat-head b {
+  display: inline-block; padding: 2px 12px; border-radius: 8px;
+  background: #3a3a44; color: #ffffff; border: 2px solid #6a6a74; font-weight: 900;
+}
+.plan-cat-head span {
+  font-size: 15px; font-weight: 900; padding: 1px 8px; border-radius: 999px;
+  background: #1c1c22; color: #f0ead8; border: 1px solid #6a6a74;
+}
+.plan-cat-fruit .plan-cat-head b { background: #5a1f33; border-color: #ff7aa0; color: #ffe3ec; }
+.plan-cat-bulk .plan-cat-head b { background: #4a3a00; border-color: #f5c518; color: #fff2b8; }
+.plan-cat-leafy .plan-cat-head b { background: #12402a; border-color: #3dde6c; color: #dcffe6; }
+.plan-cat-gourd .plan-cat-head b { background: #4d2a08; border-color: #ff9f0a; color: #ffe8c8; }
+.plan-cat-other .plan-cat-head b { background: #2a2a32; border-color: #9b9b9b; color: #f6f6f6; }
