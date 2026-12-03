@@ -961,6 +961,11 @@ async function ensureRoomOnServer() {
         code: state.syncRoom,
         deviceId: state.syncDeviceId,
         deviceToken: state.syncDeviceToken,
+        // v145: the ticket lets the server take this phone back (or rebuild the room)
+        // after its record was wiped; label/name rebuild the room as it was.
+        restoreToken: state.syncRestoreToken || undefined,
+        label: state.syncLabel || undefined,
+        name: currentSyncName() || undefined,
         snapshot: stampedSnapshot()
       }),
       signal: AbortSignal.timeout(8000)
@@ -976,7 +981,8 @@ async function ensureRoomOnServer() {
       lastSyncError = data.error || '請稍後再試';
       return false;
     }
-    if (state.syncRestoreToken && (state.syncRole === 'owner' || !state.syncRole)) {
+    // v145: any phone with a ticket may restore (was owner only: a wiped room stayed dead while the owner's phone was off).
+    if (state.syncRestoreToken) {
       const cr = await fetch(syncBase() + '/api/rooms/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -986,6 +992,7 @@ async function ensureRoomOnServer() {
           deviceToken: state.syncDeviceToken,
           restoreToken: state.syncRestoreToken,
           label: state.syncLabel,
+          name: currentSyncName() || undefined,
           snapshot: stampedSnapshot()
         }),
         signal: AbortSignal.timeout(8000)
@@ -1094,7 +1101,8 @@ function openSyncSocket() {
         token: state.syncDeviceToken,
         appVersion: syncAppVersion(),
         platform: syncPlatform(),
-        name: currentSyncName()
+        name: currentSyncName(),
+        restoreToken: state.syncRestoreToken || undefined // v145: owner takes the room back after a rebuild
       }));
     } catch { /* ignore */ }
   };
@@ -1125,9 +1133,11 @@ function openSyncSocket() {
       }
       ws._authed = true;
       state.syncPending = false;
+      lastSyncError = ''; // v145: a stale 無法加入 stayed in 設定 after the phone was back in sync
       applyMembership({
         label: msg.label,
         role: msg.role,
+        restoreToken: msg.restoreToken,
         status: 'approved',
         devices: msg.devices,
         pending: msg.pending
@@ -1149,7 +1159,8 @@ function openSyncSocket() {
     } else if (msg.type === 'approved') {
       ws._authed = true;
       state.syncPending = false;
-      applyMembership({ status: 'approved', role: msg.role || 'member', devices: msg.devices });
+      lastSyncError = '';
+      applyMembership({ status: 'approved', role: msg.role || 'member', devices: msg.devices, restoreToken: msg.restoreToken });
       markSyncOk();
       persistSyncState();
       if (msg.snapshot) {
@@ -1217,7 +1228,7 @@ function openSyncSocket() {
     if (ws._gone) return;
     if (state && state.syncRoom && !isLegacyRoom(state.syncRoom)) {
       setSyncStatus(state.syncPending ? 'pending' : 'offline');
-      if (ev && ev.code === 4403) syncNeedJoin = true; // server does not know us: join again
+      if (ev && (ev.code === 4403 || ev.code === 4404)) syncNeedJoin = true; // server does not know us / room gone: join again
       if (ev && ev.code === 4408) {
         lastSyncError = '請稍後再試';
         scheduleReconnect(8000);
