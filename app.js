@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v141';
+const APP_VERSION = 'v142';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4225,8 +4225,38 @@ function sideDefaultOf(num, half) {
   return (leads && String(num).length === 4 && leads[String(num).charAt(0)]) || '';
 }
 
+/* v142 (Frank 12/03 「每天的狀況不一樣」): before the fixed side, follow where each 台 is today.
+   Among the 台 sharing the number, a 台 whose 現在 is in the same 號段 (e.g. 6xxx) and not past
+   the number is a candidate; its reference is that 號段's 起 (set by 跳到/起始) when known, else
+   its 現在. The closest reference ≤ the number wins (tie → the 台 moved most recently, then
+   list order). 現在/起 come from progressAnchors/seriesPath, which sync, so every phone agrees.
+   No candidate (no 台 there yet, or the number is behind them all) → the v140/v141 side. */
+function positionDefaultOf(num, half) {
+  const h = half || state.currentHalf;
+  if (h !== 'afternoon' || String(num).length !== 4) return null;
+  const n = Number(num);
+  const hits = machinesMatching(n, h);
+  if (hits.length < 2) return null;
+  const ser = seriesOf(n, h);
+  if (!ser) return null;
+  let best = null;
+  hits.forEach((m, idx) => {
+    const cur = currentOf(m.id, h);
+    if (cur == null || !inSeries(cur, ser)) return;
+    const start = seriesStart(m.id, h, ser);
+    const ref = start != null && inSeries(start, ser) && start <= cur ? start : cur;
+    if (ref > n) return;
+    const a = getAnchor(m.id, h);
+    const at = a && a.at != null ? a.at : 0;
+    if (!best || ref > best.ref || (ref === best.ref && at > best.at)) best = { id: m.id, ref, at, idx };
+  });
+  return best;
+}
+
 function leftDefaultMachineId(num, half) {
   const h = half || state.currentHalf;
+  const pos = positionDefaultOf(num, h);
+  if (pos) return pos.id;
   const side = sideDefaultOf(num, h);
   if (!side) return '';
   const hits = machinesMatching(num, h);
@@ -9872,7 +9902,8 @@ function renderNote() {
       // v140/v141: shared 5xxx → left 台, 6xxx → right 台, unless the other one is tapped below.
       const left = machineById(leftDefaultMachineId(parsed, state.currentHalf), state.currentHalf);
       machineHint = left ? columnTitle(left, state.currentHalf) : '請選台';
-      machineHintFull = (left ? left.name : '') + (sideDefaultOf(parsed, state.currentHalf) === 'right' ? '（預設右邊那台，可點下面換台）' : '（預設左邊那台，可點下面換台）');
+      const posHit = positionDefaultOf(parsed, state.currentHalf);
+      machineHintFull = (left ? left.name : '') + (posHit ? `（跟著現在位置 ${posHit.ref}，可點下面換台）` : (sideDefaultOf(parsed, state.currentHalf) === 'right' ? '（預設右邊那台，可點下面換台）' : '（預設左邊那台，可點下面換台）'));
     } else if (hits.length > 1) {
       machineHint = '請選台';
       machineHintFull = '有多台符合，請選台';
