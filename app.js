@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v142';
+const APP_VERSION = 'v143';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4226,9 +4226,9 @@ function sideDefaultOf(num, half) {
 }
 
 /* v142 (Frank 12/03 「每天的狀況不一樣」): before the fixed side, follow where each 台 is today.
-   Among the 台 sharing the number, a 台 whose 現在 is in the same 號段 (e.g. 6xxx) and not past
-   the number is a candidate; its reference is that 號段's 起 (set by 跳到/起始) when known, else
-   its 現在. The closest reference ≤ the number wins (tie → the 台 moved most recently, then
+   Among the 台 sharing the number, a 台 whose 現在 or 起 (v143) is in the same 號段 (e.g. 6xxx)
+   is a candidate; its reference is the lower of the two (in that 號段) and must not be past the
+   number. The closest reference ≤ the number wins (tie → the 台 moved most recently, then
    list order). 現在/起 come from progressAnchors/seriesPath, which sync, so every phone agrees.
    No candidate (no 台 there yet, or the number is behind them all) → the v140/v141 side. */
 function positionDefaultOf(num, half) {
@@ -4241,13 +4241,19 @@ function positionDefaultOf(num, half) {
   if (!ser) return null;
   let best = null;
   hits.forEach((m, idx) => {
+    /* v143 (Frank 12/03 「下半場的前一刻才會知道他幾號的時候跳」): the 起 set for this 號段 (起始)
+       counts on its own, even while 現在 is still in another 號段 (e.g. 5xxx or 2000). */
     const cur = currentOf(m.id, h);
-    if (cur == null || !inSeries(cur, ser)) return;
     const start = seriesStart(m.id, h, ser);
-    const ref = start != null && inSeries(start, ser) && start <= cur ? start : cur;
+    const refs = [];
+    if (cur != null && inSeries(cur, ser)) refs.push(Number(cur));
+    if (start != null && inSeries(start, ser)) refs.push(Number(start));
+    if (!refs.length) return;
+    const ref = Math.min(...refs);
     if (ref > n) return;
     const a = getAnchor(m.id, h);
-    const at = a && a.at != null ? a.at : 0;
+    const pe = state.seriesPath && state.seriesPath[h] && state.seriesPath[h][m.id];
+    const at = Math.max(a && a.at != null ? a.at : 0, pe && Number.isFinite(Number(pe.ts)) ? Number(pe.ts) : 0);
     if (!best || ref > best.ref || (ref === best.ref && at > best.at)) best = { id: m.id, ref, at, idx };
   });
   return best;
