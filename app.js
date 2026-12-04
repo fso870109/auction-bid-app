@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v148';
+const APP_VERSION = 'v149';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -13280,3 +13280,46 @@ function init() {
 }
 
 init();
+
+/* v149 (Frank 12/05): 兩隻手指左右滑動切換 水果／上半場／下半場（跟上面三顆按鈕同順序）。
+   往左滑＝下一個、往右滑＝上一個；只有兩指、水平位移 ≥50px 且大於垂直才切。單指捲動、點擊不受影響。
+   兩指時擋掉瀏覽器縮放／上一頁（Android Chrome、iPhone 主畫面 web app）。切換就按那顆按鈕，邏輯全照舊。 */
+(function twoFingerHalfSwipe() {
+  if (window.__tfHalf) return; window.__tfHalf = true;
+  const MIN = 50;
+  let g = null; // { x0, y0, x, y, done }
+  const mid = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+  function go(dir) {
+    const btns = [...document.querySelectorAll('.half-switch button[data-act="half"]')];
+    if (btns.length < 2) return false;
+    let i = btns.findIndex((b) => b.classList.contains('on'));
+    if (i < 0) i = HALVES.indexOf(state.currentHalf);
+    const j = i + dir;
+    if (j < 0 || j >= btns.length) { if (typeof buzz === 'function') buzz(5); return false; }
+    btns[j].click();
+    const m = document.querySelector('#app main, #app .main, #app .content') || document.querySelector('#app');
+    if (m) { m.classList.remove('tf-in-l', 'tf-in-r'); void m.offsetWidth; m.classList.add(dir > 0 ? 'tf-in-l' : 'tf-in-r'); setTimeout(() => m.classList.remove('tf-in-l', 'tf-in-r'), 220); }
+    return true;
+  }
+  window.__tfHalfGo = go;
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) { const p = mid(e.touches); g = { x0: p.x, y0: p.y, x: p.x, y: p.y, done: false }; if (e.cancelable) e.preventDefault(); }
+    else if (e.touches.length > 2) g = null;
+  }, { passive: false, capture: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    if (e.touches.length !== 2) return;
+    if (e.cancelable) e.preventDefault(); // 擋縮放／上一頁
+    const p = mid(e.touches); g.x = p.x; g.y = p.y;
+    const dx = g.x - g.x0, dy = g.y - g.y0;
+    if (!g.done && Math.abs(dx) >= MIN && Math.abs(dx) > Math.abs(dy)) { g.done = true; go(dx < 0 ? 1 : -1); }
+  }, { passive: false, capture: true });
+  const end = (e) => { if (g && e.touches.length === 0) g = null; };
+  document.addEventListener('touchend', end, { passive: true, capture: true });
+  document.addEventListener('touchcancel', () => { g = null; }, { passive: true, capture: true });
+  // iOS Safari：兩指會先觸發 gesture（縮放），擋掉
+  ['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false }));
+  const st = document.createElement('style');
+  st.textContent = '@keyframes tfInL{from{transform:translateX(18px);opacity:.6}to{transform:none;opacity:1}}@keyframes tfInR{from{transform:translateX(-18px);opacity:.6}to{transform:none;opacity:1}}.tf-in-l{animation:tfInL .18s ease-out}.tf-in-r{animation:tfInR .18s ease-out}';
+  document.head.appendChild(st);
+})();
