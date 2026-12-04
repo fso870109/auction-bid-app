@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v147';
+const APP_VERSION = 'v148';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -78,7 +78,10 @@ const ITEM_CANON_V85 = {
   '南瓜 黃如意': '黃櫛瓜',
   /* v138: 韭菜花 (桃農 韭菜-韭菜花) is its own 下半場瓜果 button. */
   '韭菜-韭菜花': '韭菜花',
-  '韭菜 韭菜花': '韭菜花'
+  '韭菜 韭菜花': '韭菜花',
+  /* v148: v147 saved it as a 芥菜 細項; it is its own 大宗 item now. */
+  '芥菜-包裝娃娃菜': '包裝娃娃菜',
+  '芥菜 包裝娃娃菜': '包裝娃娃菜'
 };
 
 function canonicalItemName(name) {
@@ -211,6 +214,8 @@ function cropShownOnGrid(crop, counts) {
   if (!crop || crop.legacy) return false;
   if (isHiddenGridParent(crop)) return false;
   if ((crop.v || 0) >= VOLUME_GRID_MIN) return true;
+  /* v148: hand-added buttons with no 桃農 volume (包裝娃娃菜) are always on the grid. */
+  if (crop.k) return true;
   const used = (counts && (counts[crop.l] || counts[crop.n])) || 0;
   return used > 0;
 }
@@ -309,6 +314,11 @@ function isImportPotato(crop) {
 }
 
 function itemSortVolume(crop) {
+  /* v148: a hand-added button sorts right after the one it follows ("f", e.g. 包裝娃娃菜 → 大白菜). */
+  if (crop && crop.f) {
+    const lead = typeof findCrop === 'function' ? findCrop(crop.f) : null;
+    if (lead && lead !== crop && !lead.f) return Math.max(0, itemSortVolume(lead) - 0.5);
+  }
   if (isImportPotato(crop)) {
     const potato = typeof findCrop === 'function' ? findCrop('馬鈴薯') : null;
     return Number((potato && potato.v) || crop.v || 0);
@@ -410,7 +420,18 @@ function applySavedItemOrder(list, half) {
       if (!byLabel.has(crop.l)) byLabel.set(crop.l, crop);
     }
     const defaultNames = bucket.map((c) => c.l);
-    const ordered = mergeSavedNameOrder(defaultNames, itemOrderOf(half, g));
+    const saved = itemOrderOf(half, g);
+    const ordered = mergeSavedNameOrder(defaultNames, saved);
+    /* v148: a hand-added follower not yet in the saved order sits right after its lead. */
+    for (const crop of bucket) {
+      if (!crop.f || (saved || []).includes(crop.l)) continue;
+      const from = ordered.indexOf(crop.l);
+      const leadCrop = findCrop(crop.f);
+      const lead = leadCrop ? ordered.indexOf(leadCrop.l) : -1;
+      if (from < 0 || lead < 0) continue;
+      ordered.splice(from, 1);
+      ordered.splice(ordered.indexOf(leadCrop.l) + 1, 0, crop.l);
+    }
     const used = new Set();
     for (const name of ordered) {
       const crop = byLabel.get(name);
@@ -608,8 +629,6 @@ function significantVariants(crop) {
   const maxV = useful.reduce((m, v) => Math.max(m, Number(v.v) || 0), 0);
   const cropV = Number(crop.v) || 0;
   return useful.filter((v) => {
-    /* v147: hand-added varieties with no 桃農 volume (包裝娃娃菜) are always listed. */
-    if (v.k) return true;
     const vv = Number(v.v) || 0;
     if (vv < VOLUME_GRID_MIN) return false;
     if (vv >= 20000) return true;
@@ -1885,7 +1904,6 @@ const LEAFY_PEEL_VARIANT = {
   '小白菜-水耕': 'paleGreen',
   '芥菜-大芥菜': 'paleGreen',
   '芥菜-翡翠娃娃菜': 'paleGreen',
-  '芥菜-包裝娃娃菜': 'paleGreen',
   '芥菜-芥菜仁': 'cream',
   '芥菜-小芥菜': 'midGreen',
   '芥菜-水耕': 'paleGreen',
@@ -1919,6 +1937,7 @@ const BULK_PEEL_CROP = {
   '高麗菜': 'paleGreen',
   '包心白菜': 'cream',
   '大白菜': 'cream',
+  '包裝娃娃菜': 'cream',
   '蘿蔔': 'white',
   '白蘿蔔': 'white',
   '胡蘿蔔': 'orange',
