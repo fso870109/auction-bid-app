@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v146';
+const APP_VERSION = 'v147';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -608,6 +608,8 @@ function significantVariants(crop) {
   const maxV = useful.reduce((m, v) => Math.max(m, Number(v.v) || 0), 0);
   const cropV = Number(crop.v) || 0;
   return useful.filter((v) => {
+    /* v147: hand-added varieties with no 桃農 volume (包裝娃娃菜) are always listed. */
+    if (v.k) return true;
     const vv = Number(v.v) || 0;
     if (vv < VOLUME_GRID_MIN) return false;
     if (vv >= 20000) return true;
@@ -1883,6 +1885,7 @@ const LEAFY_PEEL_VARIANT = {
   '小白菜-水耕': 'paleGreen',
   '芥菜-大芥菜': 'paleGreen',
   '芥菜-翡翠娃娃菜': 'paleGreen',
+  '芥菜-包裝娃娃菜': 'paleGreen',
   '芥菜-芥菜仁': 'cream',
   '芥菜-小芥菜': 'midGreen',
   '芥菜-水耕': 'paleGreen',
@@ -3472,14 +3475,145 @@ function ensurePathStore(half) {
   return h;
 }
 
+/* v147 (Frank 12/04 「水菜今天從3300號開始而不是3500，表示他不是每次都固定的」): in 上半場 the
+   two 水菜 台 (第二台・水菜 3001–3499 and 第三台 3500–3999 by default) split the 3xxx numbers at a
+   point that changes by day. Like 下半場 (v142/v143), each of the two 台's 起 (起始) or 現在 in
+   3001–3999 is its position (the lower of the two); a number N goes to the 台 whose position is
+   the closest ≤ N (tie → the 台 changed most recently); no position ≤ N → today's split
+   (3500 when nothing is set). The split also bounds the 30xx/35xx 號段 used for 跳號/到尾/ETA, so
+   第三台 started at 3300 runs 3300→3999 and 水菜 runs 3001→3299. Positions come from the synced
+   progressAnchors/seriesPath (raw numbers, no auto-advance), so every phone agrees. The pair is
+   only recognised while their 號段 are one range each that meet (…–X, X+1–3999); otherwise the
+   台 ranges work as before. A tapped 台 still wins. */
+let morningSplitProbe = null;
+
+function morningWaterPair() {
+  const list = (state && state.machines && state.machines.morning) || [];
+  let L = null;
+  let U = null;
+  for (const m of list) {
+    const rs = (m.ranges || []).filter((r) => r && r.start != null && r.start !== '');
+    if (rs.length !== 1) continue;
+    const a = Number(rs[0].start);
+    const b = rs[0].end == null || rs[0].end === '' ? NaN : Number(rs[0].end);
+    if (!(a >= 3000 && a <= 3999 && b > a && b <= 3999)) continue;
+    if (b === 3999) { if (!U) U = { m, lo: a }; } else if (!L) L = { m, lo: a, hi: b };
+  }
+  if (!L || !U || U.lo !== L.hi + 1) return null;
+  return { L: L.m, U: U.m, lo: Math.max(3001, L.lo), staticSplit: U.lo };
+}
+
+function morningRefOf(id) {
+  const day = state && state.day;
+  const probe = morningSplitProbe && morningSplitProbe.id === id ? morningSplitProbe : null;
+  const refs = [];
+  let at = 0;
+  const inRange = (n) => Number.isFinite(n) && n >= 3001 && n <= 3999;
+  const a = state.progressAnchors && state.progressAnchors.morning && state.progressAnchors.morning[id];
+  if (probe && probe.cur != null) {
+    if (inRange(Number(probe.cur))) refs.push(Number(probe.cur));
+    at = Number.MAX_SAFE_INTEGER;
+  } else if (a && typeof a === 'object' && !a.cleared && !a.seeded && a.number != null && a.number !== '' && !isStaleProgressAt(a.at, day)) {
+    const n = Number(a.number);
+    if (inRange(n)) { refs.push(n); at = Math.max(at, Number(a.at) || 0); }
+  }
+  const pe = state.seriesPath && state.seriesPath.morning && state.seriesPath.morning[id];
+  if (probe && probe.start != null) {
+    if (inRange(Number(probe.start))) refs.push(Number(probe.start));
+    at = Number.MAX_SAFE_INTEGER;
+  } else if (pe && Array.isArray(pe.segs)) {
+    for (let i = pe.segs.length - 1; i >= 0; i--) {
+      const sg = pe.segs[i];
+      if (!sg || sg.start == null || sg.start === '') continue;
+      const n = Number(sg.start);
+      if (!inRange(n)) continue;
+      if (sg.at != null && isStaleProgressAt(sg.at, day)) break;
+      refs.push(n);
+      if (Number.isFinite(Number(pe.ts))) at = Math.max(at, Number(pe.ts));
+      break;
+    }
+  }
+  if (!refs.length) return null;
+  return { ref: Math.min(...refs), at };
+}
+
+function morningSplitInfo() {
+  if (!state || !state.machines) return null;
+  const pair = morningWaterPair();
+  if (!pair) return null;
+  const rl = morningRefOf(pair.L.id);
+  const ru = morningRefOf(pair.U.id);
+  const rL = rl ? rl.ref : pair.lo;
+  const rU = ru ? ru.ref : pair.staticSplit;
+  let S = Math.max(rL, rU);
+  if (!(S > 3001 && S <= 3999)) S = pair.staticSplit;
+  return { pair, rl, ru, S };
+}
+
+/* Which 水菜 台 a 上半場 3xxx number defaults to (see above). null = not the 3xxx pair. */
+function morningOwnerOf(num) {
+  const n = Number(num);
+  if (!(n >= 3001 && n <= 3999)) return null;
+  const info = morningSplitInfo();
+  if (!info) return null;
+  const c = [];
+  if (info.rl && info.rl.ref <= n) c.push({ id: info.pair.L.id, ref: info.rl.ref, at: info.rl.at, idx: 0 });
+  if (info.ru && info.ru.ref <= n) c.push({ id: info.pair.U.id, ref: info.ru.ref, at: info.ru.at, idx: 1 });
+  c.sort((a, b) => b.ref - a.ref || b.at - a.at || a.idx - b.idx);
+  if (c.length) return { id: c[0].id, ref: c[0].ref, split: info.S };
+  return { id: n >= info.S ? info.pair.U.id : info.pair.L.id, ref: null, split: info.S };
+}
+
+/* Keep the two 水菜 台's stored 3xxx 號段 in step with today's split (key/lo/hi), one per key. */
+function normalizeMorningSegs() {
+  const info = morningSplitInfo();
+  if (!info) return;
+  const S = info.S;
+  for (const m of [info.pair.L, info.pair.U]) {
+    const pe = state.seriesPath && state.seriesPath.morning && state.seriesPath.morning[m.id];
+    if (!pe || !Array.isArray(pe.segs)) continue;
+    let touched = false;
+    for (const sg of pe.segs) {
+      if (!sg || sg.start == null || sg.start === '') continue;
+      const n = Number(sg.start);
+      if (!(n >= 3000 && n <= 3999)) continue;
+      const k = n < S ? '30xx' : '35xx';
+      const lo = k === '30xx' ? 3001 : S;
+      const hi = k === '30xx' ? S - 1 : 3999;
+      if (sg.key !== k || sg.lo !== lo || sg.hi !== hi) { sg.key = k; sg.lo = lo; sg.hi = hi; touched = true; }
+    }
+    if (!touched) continue;
+    const seen = new Set();
+    const out = [];
+    for (let i = pe.segs.length - 1; i >= 0; i--) {
+      const sg = pe.segs[i];
+      if (sg && sg.key) {
+        if (seen.has(sg.key)) continue;
+        seen.add(sg.key);
+      }
+      out.unshift(sg);
+    }
+    pe.segs = out;
+  }
+}
+
+function withMorningProbe(probe, fn) {
+  const prev = morningSplitProbe;
+  morningSplitProbe = probe;
+  try { return fn(); } finally { morningSplitProbe = prev; }
+}
+
 function seriesOf(n, half) {
   const num = Number(n);
   if (!Number.isFinite(num)) return null;
   const h = half || (state && state.currentHalf) || '';
   if (h === 'morning') {
     if (num >= 1000 && num <= 1999) return { lo: 1001, hi: 1999, key: '1xxx' };
-    if (num >= 3000 && num <= 3499) return { lo: 3001, hi: 3499, key: '30xx' };
-    if (num >= 3500 && num <= 3999) return { lo: 3500, hi: 3999, key: '35xx' };
+    /* v147: the 30xx/35xx boundary is today's split (第三台's 起/現在), 3500 when none is set. */
+    const info = (num >= 3000 && num <= 3999) ? morningSplitInfo() : null;
+    const S = info ? info.S : 3500;
+    if (num >= 3000 && num < S) return { lo: 3001, hi: S - 1, key: '30xx' };
+    if (num >= S && num <= 3999) return { lo: S, hi: 3999, key: '35xx' };
   }
   if (num >= 2000 && num <= 2499) return { lo: 2000, hi: 2499, key: '2xxx' };
   if (num >= 2500 && num <= 4999) return { lo: 2500, hi: 4999, key: '25xx' };
@@ -3541,6 +3675,7 @@ function seriesCycleLen(ser) {
 
 function pathEntry(machineId, half) {
   const h = ensurePathStore(half);
+  if (h === 'morning') normalizeMorningSegs();
   if (!state.seriesPath[h][machineId] || typeof state.seriesPath[h][machineId] !== 'object') {
     state.seriesPath[h][machineId] = { segs: [], ts: 0 };
   }
@@ -3806,7 +3941,28 @@ function nextPlannedEntry(machineId, half, cur) {
   return null;
 }
 
+/* v147: in 上半場 a new 現在/起 on a 水菜 台 can move today's 3xxx split, so the 號段 is worked
+   out with that number already counted (probe), and a 現在 below this 台's 起 that becomes the
+   split lowers the 起 to it (第三台 seeded 3500, then 現在 3300 → 起 3300, runs 3300→3999). */
 function ensureSeriesPath(machineId, n, half, opts) {
+  const h = half || state.currentHalf;
+  const num = Number(n);
+  if (h !== 'morning' || !(num >= 3000 && num <= 3999) || !morningWaterPair()) return ensureSeriesPathInner(machineId, n, half, opts);
+  return withMorningProbe({ id: machineId, cur: num }, () => {
+    const info = ensureSeriesPathInner(machineId, n, half, opts);
+    if (info && info.ser && info.ser.lo === num) {
+      const seg = pathEntry(machineId, h).segs.find((x) => x && x.key === info.ser.key);
+      if (seg && seg.start != null && Number(seg.start) > num) {
+        seg.start = num;
+        pathEntry(machineId, h).ts = nowDate().getTime();
+        return Object.assign({}, info, { start: num, started: true });
+      }
+    }
+    return info;
+  });
+}
+
+function ensureSeriesPathInner(machineId, n, half, opts) {
   opts = opts || {};
   const h = half || state.currentHalf;
   const ser = seriesOf(n, h);
@@ -3836,6 +3992,13 @@ function ensureSeriesPath(machineId, n, half, opts) {
 }
 
 function setSeriesStart(machineId, start, half) {
+  const h = half || state.currentHalf;
+  const num = parseInt(start, 10);
+  if (h !== 'morning' || !(num >= 3000 && num <= 3999) || !morningWaterPair()) return setSeriesStartInner(machineId, start, half);
+  return withMorningProbe({ id: machineId, start: num }, () => setSeriesStartInner(machineId, start, half));
+}
+
+function setSeriesStartInner(machineId, start, half) {
   const h = half || state.currentHalf;
   const n = parseInt(start, 10);
   if (!Number.isFinite(n)) return false;
@@ -4240,6 +4403,13 @@ function rangesOf(machine, num) {
 }
 
 function machinesMatching(num, half) {
+  if (half === 'morning') {
+    const own = morningOwnerOf(num);
+    if (own) {
+      const m = (state.machines.morning || []).find((x) => x.id === own.id);
+      if (m) return [m];
+    }
+  }
   return state.machines[half].filter((m) => rangesOf(m, num).length > 0);
 }
 
@@ -6963,6 +7133,8 @@ function setProgress(machineId, next, half, opts) {
    台 says nothing about the other 台's numbers, so never offer to take them over. */
 function seriesSharedByRanges(ser, half) {
   if (!ser) return false;
+  /* v147: 上半場 30xx / 35xx each belong to one 水菜 台 (split at today's 起). */
+  if (half === 'morning' && (ser.key === '30xx' || ser.key === '35xx') && morningWaterPair()) return false;
   const lo = seriesEffLo(ser);
   let n = 0;
   for (const m of (state.machines[half] || [])) {
