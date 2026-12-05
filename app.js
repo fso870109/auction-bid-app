@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v152';
+const APP_VERSION = 'v153';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -5665,7 +5665,8 @@ function setDraftPriority(prio) {
   render();
 }
 
-/* v152 (Frank 12/05): 抄號區單指上下滑切換 美／普／交貨，順序跟三顆按鈕一樣。 */
+/* v152/v153 (Frank 12/05): 抄號區單指上下滑切換 美／普／交貨。
+   v153：往上往美、往下往交貨。 */
 function stepDraftPriority(dir) {
   dir = dir > 0 ? 1 : -1;
   if (state && state.tab && state.tab !== 'note') {
@@ -13461,7 +13462,7 @@ init();
 })();
 
 /* v152 (Frank 12/05): 單指上下滑切換 美／普／交貨，只在抄號的號碼列、美普交貨列、鍵盤生效。
-   往上＝下一個、往下＝上一個；≥50px 且垂直為主才切。點按鍵沒有滑動就當按鍵；
+   往上＝往美、往下＝往交貨；≥50px 且垂直為主才切。點按鍵沒有滑動就當按鍵；
    滑動已觸發就不算按鍵。品項列表單指捲動不變。兩指換場次／換區不受影響。 */
 (function oneFingerPrioSwipe() {
   if (window.__sfPrio) return; window.__sfPrio = true;
@@ -13499,7 +13500,7 @@ init();
       swallowUntil = Date.now() + 700;
       if (e.cancelable) e.preventDefault();
       if (typeof cancelPress === 'function') cancelPress();
-      go(dy < 0 ? 1 : -1);
+      go(dy < 0 ? -1 : 1);
     }
   }, { passive: false, capture: true });
   document.addEventListener('touchend', (e) => {
