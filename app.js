@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v153';
+const APP_VERSION = 'v154';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -2333,6 +2333,46 @@ function planRemainBadgeMap() {
   return map;
 }
 
+function lotItemMatchesKeys(lot, keys) {
+  if (!lot || !lot.item) return false;
+  const names = new Set();
+  for (const k of keys || []) {
+    const t = String(k || '').trim();
+    if (!t) continue;
+    names.add(t);
+    if (typeof foldPlanText === 'function') names.add(foldPlanText(t));
+  }
+  if (!names.size) return false;
+  const item = String(lot.item).trim();
+  if (names.has(item)) return true;
+  if (typeof foldPlanText === 'function' && names.has(foldPlanText(item))) return true;
+  if (typeof resolveLotItem === 'function' && typeof lotMatchLabels === 'function') {
+    const labels = lotMatchLabels(lot, resolveLotItem(item));
+    for (const lab of labels) {
+      if (!lab) continue;
+      if (names.has(lab)) return true;
+      if (typeof foldPlanText === 'function' && names.has(foldPlanText(lab))) return true;
+    }
+  }
+  return false;
+}
+
+/* v154 (Frank 12/05): 備註還差時，當場次當天已有抄號（含同步進來的）且還沒打到 → 綠圈「已抄」；
+   打到後仍照舊，差到 0 就拿掉；沒抄維持黃圈「差N」。 */
+function itemHasUnwonCopy(keys) {
+  const today = todayStr();
+  const day = (state && state.day) || today;
+  const half = state && state.currentHalf;
+  for (const l of state.lots || []) {
+    if (!l || !l.item) continue;
+    if (l.day !== today && l.day !== day) continue;
+    if ((l.half || half) !== half) continue;
+    if (typeof isWon === 'function' && isWon(l)) continue;
+    if (lotItemMatchesKeys(l, keys)) return true;
+  }
+  return false;
+}
+
 function needBadgeHtml(keys) {
   const map = planRemainBadgeMap();
   let remain = 0;
@@ -2341,6 +2381,9 @@ function needBadgeHtml(keys) {
     if (n > remain) remain = n;
   }
   if (remain <= 0) return { cls: '', html: '' };
+  if (itemHasUnwonCopy(keys)) {
+    return { cls: ' has-need has-copied', html: `<span class="need-badge copied">已抄</span>` };
+  }
   return { cls: ' has-need', html: `<span class="need-badge">差${remain}</span>` };
 }
 
@@ -8163,17 +8206,39 @@ function typeRegionDigit(reg, d) {
   refreshNoteHead();
 }
 
+function noteNumSlot(ch, cls) {
+  const empty = !ch || ch === '-';
+  const text = empty ? '-' : escapeHtml(String(ch));
+  return `<span class="num-slot${cls ? ' ' + cls : ''}${empty ? ' is-dash' : ''}">${text}</span>`;
+}
+function noteNumSlots(chars, classes) {
+  const cells = [];
+  for (let i = 0; i < 4; i++) cells.push(noteNumSlot(chars[i] || '-', classes[i] || 'zone-dash'));
+  return `<span class="num-slots">${cells.join('')}</span>`;
+}
+/* v154: always four fixed-width slots, centered in the number box (no left/right jump while typing). */
 function noteNumHtml(num) {
   const reg = lotRegion();
   const showTag = regionAllowed();
-  if (!reg && !showTag) return num ? escapeHtml(num) : '- - - -';
   const tag = showTag ? `<span class="zone-tag" aria-hidden="true">${reg ? '換區' : '選區'}</span>` : '';
-  if (!reg) return tag + (num ? escapeHtml(num) : '- - - -');
+  if (!reg) {
+    const digits = num ? String(num).replace(/\D/g, '').slice(0, 4) : '';
+    const chars = ['-', '-', '-', '-'];
+    const cls = ['zone-dash', 'zone-dash', 'zone-dash', 'zone-dash'];
+    for (let i = 0; i < digits.length; i++) { chars[i] = digits[i]; cls[i] = 'zone-typed'; }
+    return tag + noteNumSlots(chars, cls);
+  }
   const typed = num && regionDigits && draftNum === num ? regionDigits : '';
-  if (!num) return `${tag}<span class="zone-pre">${reg}</span><span class="zone-dash">- - -</span>`;
-  if (!typed) return tag + escapeHtml(num);
+  if (!num) return tag + noteNumSlots([reg, '-', '-', '-'], ['zone-pre', 'zone-dash', 'zone-dash', 'zone-dash']);
+  if (!typed) {
+    const s = String(num).replace(/\D/g, '').padStart(4, '0').slice(-4);
+    return tag + noteNumSlots(s.split(''), ['zone-pre', 'zone-typed', 'zone-typed', 'zone-typed']);
+  }
   const pad = String(num).slice(1, 4 - typed.length);
-  return `${tag}<span class="zone-pre">${reg}</span>${pad ? `<span class="zone-pad">${pad}</span>` : ''}<span class="zone-typed">${escapeHtml(typed)}</span>`;
+  const chars = [reg].concat(pad.split(''), typed.split(''));
+  const cls = ['zone-pre'].concat(pad.split('').map(() => 'zone-pad'), typed.split('').map(() => 'zone-typed'));
+  while (chars.length < 4) { chars.push('-'); cls.push('zone-dash'); }
+  return tag + noteNumSlots(chars, cls);
 }
 
 function regionModalHtml() {
@@ -13414,9 +13479,10 @@ function init() {
 
 init();
 
-/* v149/v150 (Frank 12/05): 兩指左右滑＝換場次（水果／上半場／下半場）；
-   上／下半場兩指上下滑＝換區（跟選區清單同順序，往上＝下一區、往下＝上一區，到頭尾停住輕震）。
-   水果不換區。水平／垂直以較大者為準且 ≥50px，不會同時觸發。單指捲動、點擊不受影響。
+/* v149/v154 (Frank 12/05): 兩指左右滑＝換場次。
+   v154：往右＝水果→上半場→下半場，往左＝往水果方向；到頭尾停住輕震。
+   上／下半場兩指上下滑＝換區（往上＝下一區、往下＝上一區）。水果不換區。
+   水平／垂直以較大者為準且 ≥50px，不會同時觸發。單指捲動、點擊不受影響。
    兩指時擋掉縮放、上一頁、下拉重新整理。 */
 (function twoFingerHalfSwipe() {
   if (window.__tfHalf) return; window.__tfHalf = true;
@@ -13449,7 +13515,7 @@ init();
     const dx = g.x - g.x0, dy = g.y - g.y0;
     if (g.done) return;
     const ax = Math.abs(dx), ay = Math.abs(dy);
-    if (ax >= MIN && ax > ay) { g.done = true; goHalf(dx < 0 ? 1 : -1); }
+    if (ax >= MIN && ax > ay) { g.done = true; goHalf(dx < 0 ? -1 : 1); }
     else if (ay >= MIN && ay > ax) { g.done = true; if (typeof stepLotRegion === 'function') stepLotRegion(dy < 0 ? 1 : -1); }
   }, { passive: false, capture: true });
   const end = (e) => { if (g && e.touches.length === 0) g = null; };
