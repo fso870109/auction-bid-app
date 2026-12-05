@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v154';
+const APP_VERSION = 'v155';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4941,6 +4941,8 @@ function removeSessionMachine(half, machineId) {
 }
 
 const PRIORITIES = ['must', 'watch', 'skip'];
+/* v155 (Frank 12/05): 抄號頁按鈕左到右是 交貨、普、美。滑動順序仍是 美↔普↔交貨（往上往美、往下往交貨）。 */
+const PRIO_BUTTON_ORDER = ['skip', 'watch', 'must'];
 
 function lotPriority(lot) {
   const p = lot && lot.priority;
@@ -10462,9 +10464,9 @@ function renderNote() {
       ${headHtml}
       ${lockBar}
       <div class="note-prio-block">
-        <div class="prio-toggle note-prio" role="group" aria-label="美普交貨">
+        <div class="prio-toggle note-prio" role="group" aria-label="交貨普美">
           <span class="seg-indicator" aria-hidden="true"></span>
-          ${['must', 'watch', 'skip'].map((p) => {
+          ${PRIO_BUTTON_ORDER.map((p) => {
             const on = (draftPriority || state.lastPriority || 'watch') === p ? ' on' : '';
             return `<button type="button" class="prio-${p}${on}" data-act="set-draft-prio" data-v="${p}">${prioLabel(p)}</button>`;
           }).join('')}
@@ -11093,9 +11095,9 @@ function renderModal() {
           <button type="button" class="plan-qty-btn" data-act="lot-qty-inc" data-id="${escapeHtml(lot.id)}" aria-label="增加件數">＋</button>
         </div>
         <button type="button" class="action-btn" data-act="edit-subcode" data-id="${escapeHtml(lot.id)}">${lotSubCode(lot) ? lotSubCode(lot) + '（改或清除）' : '註記小代碼'}</button>
-        <div class="prio-toggle sheet-prio" role="group" aria-label="美普交貨">
+        <div class="prio-toggle sheet-prio" role="group" aria-label="交貨普美">
           <span class="seg-indicator" aria-hidden="true"></span>
-          ${['must', 'watch', 'skip'].map((p) => {
+          ${PRIO_BUTTON_ORDER.map((p) => {
             const on = lotPriority(lot) === p ? ' on' : '';
             return `<button type="button" class="prio-${p}${on}" data-act="set-prio" data-id="${escapeHtml(lot.id)}" data-v="${p}">${prioLabel(p)}</button>`;
           }).join('')}
