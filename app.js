@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v151';
+const APP_VERSION = 'v152';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -5663,6 +5663,27 @@ function setDraftPriority(prio) {
   state.lastPriority = prio;
   saveState();
   render();
+}
+
+/* v152 (Frank 12/05): 抄號區單指上下滑切換 美／普／交貨，順序跟三顆按鈕一樣。 */
+function stepDraftPriority(dir) {
+  dir = dir > 0 ? 1 : -1;
+  if (state && state.tab && state.tab !== 'note') {
+    if (typeof buzz === 'function') buzz(5);
+    return false;
+  }
+  const cur = (PRIORITIES.includes(draftPriority) ? draftPriority : (state && state.lastPriority)) || 'watch';
+  let i = PRIORITIES.indexOf(cur);
+  if (i < 0) i = PRIORITIES.indexOf('watch');
+  if (i < 0) i = 0;
+  const j = i + dir;
+  if (j < 0 || j >= PRIORITIES.length) {
+    if (typeof buzz === 'function') buzz(5);
+    return false;
+  }
+  setDraftPriority(PRIORITIES[j]);
+  if (typeof buzz === 'function') buzz(10);
+  return true;
 }
 
 function isUnauctionedMust(lot) {
@@ -13437,4 +13458,65 @@ init();
   const st = document.createElement('style');
   st.textContent = '@keyframes tfInL{from{transform:translateX(18px);opacity:.6}to{transform:none;opacity:1}}@keyframes tfInR{from{transform:translateX(-18px);opacity:.6}to{transform:none;opacity:1}}.tf-in-l{animation:tfInL .18s ease-out}.tf-in-r{animation:tfInR .18s ease-out}';
   document.head.appendChild(st);
+})();
+
+/* v152 (Frank 12/05): 單指上下滑切換 美／普／交貨，只在抄號的號碼列、美普交貨列、鍵盤生效。
+   往上＝下一個、往下＝上一個；≥50px 且垂直為主才切。點按鍵沒有滑動就當按鍵；
+   滑動已觸發就不算按鍵。品項列表單指捲動不變。兩指換場次／換區不受影響。 */
+(function oneFingerPrioSwipe() {
+  if (window.__sfPrio) return; window.__sfPrio = true;
+  const MIN = 50;
+  const ZONE = '.note-screen .keypad, .note-screen .note-head, .note-screen .note-prio-block';
+  let s = null;
+  let swallowUntil = 0;
+  function inZone(el) {
+    return !!(el && el.closest && el.closest(ZONE));
+  }
+  function go(dir) {
+    return typeof stepDraftPriority === 'function' && stepDraftPriority(dir);
+  }
+  window.__sfPrioGo = go;
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { s = null; return; }
+    if (modal || paddleOpen || showSettings || (state && state.tab !== 'note')) { s = null; return; }
+    if (!inZone(e.target)) { s = null; return; }
+    const p = e.touches[0];
+    s = { x0: p.clientX, y0: p.clientY, x: p.clientX, y: p.clientY, done: false };
+  }, { passive: true, capture: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!s) return;
+    if (e.touches.length !== 1) { s = null; return; }
+    const p = e.touches[0];
+    s.x = p.clientX; s.y = p.clientY;
+    if (s.done) {
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    const dx = s.x - s.x0, dy = s.y - s.y0;
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (ay >= MIN && ay > ax) {
+      s.done = true;
+      swallowUntil = Date.now() + 700;
+      if (e.cancelable) e.preventDefault();
+      if (typeof cancelPress === 'function') cancelPress();
+      go(dy < 0 ? 1 : -1);
+    }
+  }, { passive: false, capture: true });
+  document.addEventListener('touchend', (e) => {
+    if (s && s.done) {
+      swallowUntil = Date.now() + 700;
+      if (e.cancelable) e.preventDefault();
+    }
+    s = null;
+  }, { passive: false, capture: true });
+  document.addEventListener('touchcancel', () => { s = null; }, { passive: true, capture: true });
+  document.addEventListener('click', (e) => {
+    /* only swallow the ghost click on the keypad/input after a swipe;
+       never block programmatic clicks (兩指換場次是 button.click()) or other controls */
+    if (Date.now() < swallowUntil && e.isTrusted && inZone(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    }
+  }, true);
 })();
