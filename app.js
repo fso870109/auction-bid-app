@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v150';
+const APP_VERSION = 'v151';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -8011,17 +8011,23 @@ function typeDigit(d) {
    Kept per 場次 on this phone only (not synced: each person walks to his own 區). */
 let regionDigits = '';
 const REGION_ONLY_BY_HALF = { afternoon: ['2', '5', '6'] };
-/* v134 (Frank 12/01 「水果不用選區」): 水果 has no 選區 at all — no tag, no picker, the
-   four digits are typed as they are (first digit free). A 區 saved for 水果 before v134
-   is left in storage but ignored. 上半場 / 下半場 unchanged. */
+/* v134 (Frank 12/01 「水果不用選區」): 水果沒有選區、沒有選區標、不能開選區。
+   v151 (Frank 12/05 「第一號預設為0…跟上下半場一樣按確認就可以輸入」):
+   水果第一碼固定是 0（不必按四下），只打後面幾位，再按「確認」存檔（跟已選區的上下半場一樣）。
+   舊的 lotRegionByHalf.fruit 仍忽略。上半場 / 下半場不變。 */
 const REGION_OFF_HALVES = ['fruit'];
 function regionAllowed(half) {
   const h = half || (state && state.currentHalf);
   return !REGION_OFF_HALVES.includes(h);
 }
+function fruitLeadZero(half) {
+  const h = half || (state && state.currentHalf);
+  return h === 'fruit';
+}
 
 function lotRegion(half) {
   const h = half || (state && state.currentHalf);
+  if (fruitLeadZero(h)) return '0';
   if (!regionAllowed(h)) return '';
   const map = state && state.lotRegionByHalf;
   const r = map && typeof map === 'object' ? String(map[h] == null ? '' : map[h]) : '';
@@ -8136,9 +8142,10 @@ function typeRegionDigit(reg, d) {
 }
 
 function noteNumHtml(num) {
-  if (!regionAllowed()) return num ? escapeHtml(num) : '- - - -';
   const reg = lotRegion();
-  const tag = `<span class="zone-tag" aria-hidden="true">${reg ? '換區' : '選區'}</span>`;
+  const showTag = regionAllowed();
+  if (!reg && !showTag) return num ? escapeHtml(num) : '- - - -';
+  const tag = showTag ? `<span class="zone-tag" aria-hidden="true">${reg ? '換區' : '選區'}</span>` : '';
   if (!reg) return tag + (num ? escapeHtml(num) : '- - - -');
   const typed = num && regionDigits && draftNum === num ? regionDigits : '';
   if (!num) return `${tag}<span class="zone-pre">${reg}</span><span class="zone-dash">- - -</span>`;
