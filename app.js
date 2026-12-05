@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v149';
+const APP_VERSION = 'v150';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -5219,6 +5219,63 @@ function restoreLiveScroll(onlyFollow) {
   });
 }
 
+/* v150: keep the live column from jumping when a lot is tapped / status changes /
+   a teammate's sync arrives. Pin the visible (or just-tapped) cell's screen Y. */
+let liveAnchors = null;
+let liveAnchorPinned = false;
+function liveViewKey() {
+  return String(state && state.day || '') + '|' + String(state && state.currentHalf || '') + '|' + String(state && state.tab || '');
+}
+function captureLiveAnchors(preferLotId) {
+  const cols = {};
+  document.querySelectorAll('.live-col-list').forEach((list) => {
+    const mid = list.dataset.id;
+    const box = list.getBoundingClientRect();
+    let cell = null;
+    if (preferLotId) cell = list.querySelector('.lot-cell[data-id="' + cssAttr(preferLotId) + '"]');
+    if (!cell) {
+      const cells = [...list.querySelectorAll('.lot-cell')];
+      cell = cells.find((c) => c.getBoundingClientRect().bottom > box.top + 8) || cells[0];
+    }
+    if (!cell || !cell.dataset.id) return;
+    cols[mid] = { lotId: cell.dataset.id, y: cell.getBoundingClientRect().top };
+  });
+  liveAnchors = { key: liveViewKey(), cols };
+  if (preferLotId) liveAnchorPinned = true;
+}
+function pinLiveLot(id) {
+  if (!id) return;
+  captureLiveAnchors(id);
+}
+function restoreLiveAnchors(opts) {
+  const a = liveAnchors;
+  const pinned = liveAnchorPinned;
+  const keep = !!(opts && opts.keep);
+  if (!keep) {
+    liveAnchorPinned = false;
+    liveAnchors = null;
+  }
+  if (!a || a.key !== liveViewKey()) return false;
+  let used = false;
+  document.querySelectorAll('.live-col-list').forEach((list) => {
+    const rec = a.cols[list.dataset.id];
+    if (!rec) return;
+    const cell = list.querySelector('.lot-cell[data-id="' + cssAttr(rec.lotId) + '"]');
+    if (!cell) return;
+    const dy = cell.getBoundingClientRect().top - rec.y;
+    if (Math.abs(dy) > 0.5) list.scrollTop += dy;
+    used = true;
+  });
+  return used || pinned;
+}
+function scheduleRestoreLiveAnchors() {
+  restoreLiveAnchors({ keep: true });
+  requestAnimationFrame(() => {
+    restoreLiveAnchors({ keep: true });
+    requestAnimationFrame(() => restoreLiveAnchors());
+  });
+}
+
 function snapshotLot(lot) {
   if (!lot) return null;
   return {
@@ -5425,6 +5482,7 @@ function undoLast() {
 }
 
 function cycleLotStatus(id) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot) return;
   requestLotColorAnim();
@@ -5462,6 +5520,7 @@ function cycleLotStatus(id) {
 }
 
 function markFlow(id) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot) return;
   requestLotColorAnim();
@@ -5476,6 +5535,7 @@ function markFlow(id) {
 }
 
 function cancelFlow(id) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot || lot.status !== 'flow') return;
   requestLotColorAnim();
@@ -5488,6 +5548,7 @@ function cancelFlow(id) {
 }
 
 function setLotQty(id, delta) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id, delta);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot) return;
   const next = Math.max(1, Math.min(99, lotQty(lot) + (Number(delta) || 0)));
@@ -5501,6 +5562,7 @@ function setLotQty(id, delta) {
 }
 
 function undoLotMark(id) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot || lot.status === 'pending') return;
   requestLotColorAnim();
@@ -5516,6 +5578,7 @@ function undoLotMark(id) {
 }
 
 function markLost(id) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot || lot.status === 'lost') return;
   requestLotColorAnim();
@@ -5530,6 +5593,7 @@ function markLost(id) {
 }
 
 function unmoveLot(id) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot || lot.status !== 'moved') return;
   requestLotColorAnim();
@@ -5566,6 +5630,7 @@ function openSecondSheet() {
 }
 
 function setLotPriority(id, prio, { fromToggle } = {}) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
   if (!PRIORITIES.includes(prio)) return;
   const lot = state.lots.find((l) => l.id === id);
   if (!lot) return;
@@ -6565,6 +6630,7 @@ function bumpItemUse(name, half) {
 }
 
 function applyItemToLot(lot, name) {
+  if (lot && typeof pinLiveLot === 'function') pinLiveLot(lot.id);
   if (!lot) return;
   lot.item = name;
   if (!itemNeedsSize(name)) lot.size = '';
@@ -7128,7 +7194,7 @@ function setProgress(machineId, next, half, opts) {
         paused: !autoAdvanceOn(),
         ended: false
       });
-      liveScrollFollow[machineId] = true;
+      if (!opts.noFollow) liveScrollFollow[machineId] = true;
       if (!opts.silentAdopt && pathInfo && pathInfo.ser) {
         const startN = pathInfo.start != null ? pathInfo.start : seriesStart(machineId, h, pathInfo.ser);
         const typedWrap = !!(opts.typed && startN != null && Number(n) < Number(startN) && inSeries(n, pathInfo.ser));
@@ -7565,7 +7631,7 @@ function startColumnFromLot(lot) {
   const n = clampProgress(lot.number);
   if (n == null) return false;
   const start = inferredSeriesStart(mid, half, n);
-  setProgress(mid, n, half, { silentAdopt: true, start: start != null ? start : undefined });
+  setProgress(mid, n, half, { silentAdopt: true, noFollow: true, start: start != null ? start : undefined });
   return true;
 }
 
@@ -8023,6 +8089,29 @@ function setLotRegion(d) {
   render();
 }
 
+/* v150 (Frank 12/05): 上／下半場用兩指上下滑切換「區」，順序跟選區清單一樣。 */
+function stepLotRegion(dir) {
+  dir = dir > 0 ? 1 : -1;
+  if (rangeMode || (modal && modal.type && modal.type !== 'lot-region') || !regionAllowed()) {
+    if (typeof buzz === 'function') buzz(5);
+    return false;
+  }
+  const list = regionChoices();
+  if (!list.length) {
+    if (typeof buzz === 'function') buzz(5);
+    return false;
+  }
+  const cur = lotRegion();
+  const i = list.findIndex((c) => c.d === cur);
+  const j = (i < 0 && dir > 0) ? 0 : i + dir;
+  if (j < 0 || j >= list.length) {
+    if (typeof buzz === 'function') buzz(5);
+    return false;
+  }
+  setLotRegion(list[j].d);
+  return true;
+}
+
 function typeRegionDigit(reg, d) {
   if (!draftNum) regionDigits = '';
   if (regionDigits.length >= 3) return;
@@ -8259,6 +8348,7 @@ function deleteLot(id, { undoable } = {}) {
 }
 
 function setLotStatus(id, status) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id, status);
   const lot = state.lots.find((l) => l.id === id);
   if (!lot) return;
   if (lot.status === status) {
@@ -9742,6 +9832,9 @@ function patchLiveMain(main, prev, next, grabColors) {
 function render() {
   const app = document.getElementById('app');
   if (!app) return;
+  if (state && state.tab === 'live' && !showSettings && !paddleOpen && document.querySelector('.live-col-list') && !liveAnchorPinned) {
+    captureLiveAnchors();
+  }
   if (state && !planProgressLock) settleProgress({ silent: !!renderSettleSilent });
   if (!planProgressLock && state && !isSetupNeeded()) {
     planProgressLock = true;
@@ -9899,8 +9992,19 @@ function render() {
     paintToast(document.getElementById('toast'));
     requestAnimationFrame(fitToastText);
     restoreActiveField(activeField);
-    if (liveRebuilt) restoreLiveScroll();
-    else if (typeof liveScrollFollow === 'object' && Object.keys(liveScrollFollow).length) restoreLiveScroll(true);
+    if (liveAnchorPinned) {
+      liveScrollFollow = {};
+      scheduleRestoreLiveAnchors();
+    } else if (typeof liveScrollFollow === 'object' && Object.keys(liveScrollFollow).length) {
+      liveAnchors = null;
+      liveAnchorPinned = false;
+      if (liveRebuilt) restoreLiveScroll();
+      else restoreLiveScroll(true);
+    } else if (liveRebuilt) {
+      if (!restoreLiveAnchors()) restoreLiveScroll();
+    } else {
+      restoreLiveAnchors();
+    }
     restoreItemPickScroll();
     restorePlanGridScroll();
     restorePlanListScroll();
@@ -13281,15 +13385,16 @@ function init() {
 
 init();
 
-/* v149 (Frank 12/05): 兩隻手指左右滑動切換 水果／上半場／下半場（跟上面三顆按鈕同順序）。
-   往左滑＝下一個、往右滑＝上一個；只有兩指、水平位移 ≥50px 且大於垂直才切。單指捲動、點擊不受影響。
-   兩指時擋掉瀏覽器縮放／上一頁（Android Chrome、iPhone 主畫面 web app）。切換就按那顆按鈕，邏輯全照舊。 */
+/* v149/v150 (Frank 12/05): 兩指左右滑＝換場次（水果／上半場／下半場）；
+   上／下半場兩指上下滑＝換區（跟選區清單同順序，往上＝下一區、往下＝上一區，到頭尾停住輕震）。
+   水果不換區。水平／垂直以較大者為準且 ≥50px，不會同時觸發。單指捲動、點擊不受影響。
+   兩指時擋掉縮放、上一頁、下拉重新整理。 */
 (function twoFingerHalfSwipe() {
   if (window.__tfHalf) return; window.__tfHalf = true;
   const MIN = 50;
-  let g = null; // { x0, y0, x, y, done }
+  let g = null;
   const mid = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
-  function go(dir) {
+  function goHalf(dir) {
     const btns = [...document.querySelectorAll('.half-switch button[data-act="half"]')];
     if (btns.length < 2) return false;
     let i = btns.findIndex((b) => b.classList.contains('on'));
@@ -13301,7 +13406,8 @@ init();
     if (m) { m.classList.remove('tf-in-l', 'tf-in-r'); void m.offsetWidth; m.classList.add(dir > 0 ? 'tf-in-l' : 'tf-in-r'); setTimeout(() => m.classList.remove('tf-in-l', 'tf-in-r'), 220); }
     return true;
   }
-  window.__tfHalfGo = go;
+  window.__tfHalfGo = goHalf;
+  window.__tfRegionGo = function (dir) { return typeof stepLotRegion === 'function' && stepLotRegion(dir); };
   document.addEventListener('touchstart', (e) => {
     if (e.touches.length === 2) { const p = mid(e.touches); g = { x0: p.x, y0: p.y, x: p.x, y: p.y, done: false }; if (e.cancelable) e.preventDefault(); }
     else if (e.touches.length > 2) g = null;
@@ -13309,15 +13415,17 @@ init();
   document.addEventListener('touchmove', (e) => {
     if (!g) return;
     if (e.touches.length !== 2) return;
-    if (e.cancelable) e.preventDefault(); // 擋縮放／上一頁
+    if (e.cancelable) e.preventDefault();
     const p = mid(e.touches); g.x = p.x; g.y = p.y;
     const dx = g.x - g.x0, dy = g.y - g.y0;
-    if (!g.done && Math.abs(dx) >= MIN && Math.abs(dx) > Math.abs(dy)) { g.done = true; go(dx < 0 ? 1 : -1); }
+    if (g.done) return;
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (ax >= MIN && ax > ay) { g.done = true; goHalf(dx < 0 ? 1 : -1); }
+    else if (ay >= MIN && ay > ax) { g.done = true; if (typeof stepLotRegion === 'function') stepLotRegion(dy < 0 ? 1 : -1); }
   }, { passive: false, capture: true });
   const end = (e) => { if (g && e.touches.length === 0) g = null; };
   document.addEventListener('touchend', end, { passive: true, capture: true });
   document.addEventListener('touchcancel', () => { g = null; }, { passive: true, capture: true });
-  // iOS Safari：兩指會先觸發 gesture（縮放），擋掉
   ['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false }));
   const st = document.createElement('style');
   st.textContent = '@keyframes tfInL{from{transform:translateX(18px);opacity:.6}to{transform:none;opacity:1}}@keyframes tfInR{from{transform:translateX(-18px);opacity:.6}to{transform:none;opacity:1}}.tf-in-l{animation:tfInL .18s ease-out}.tf-in-r{animation:tfInR .18s ease-out}';
