@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v155';
+const APP_VERSION = 'v156';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -10161,6 +10161,7 @@ function restoreFocus(focusId, start, end) {
 
 function iconSvg(name) {
   const paths = {
+    back: '<path fill="currentColor" d="M10.1 3.2h11.4A2.5 2.5 0 0 1 24 5.7v12.6a2.5 2.5 0 0 1-2.5 2.5H10.1c-.95 0-1.85-.4-2.45-1.15L1.1 13.4a1.8 1.8 0 0 1 0-2.8l6.55-6.25C8.25 3.6 9.15 3.2 10.1 3.2zm2.55 5.05 2.15 2.15 2.15-2.15 1.7 1.7-2.15 2.15 2.15 2.15-1.7 1.7-2.15-2.15-2.15 2.15-1.7-1.7 2.15-2.15-2.15-2.15 1.7-1.7z"/>',
     pencil: '<path fill="currentColor" d="M4.5 16.8 16.2 5.1l2.7 2.7L7.2 19.5H4.5v-2.7zm13.4-13.4 1.3 1.3c.5.5.5 1.3 0 1.8l-1.2 1.2-2.7-2.7 1.2-1.2c.5-.5 1.3-.5 1.8 0z"/>',
     hand: '<path fill="currentColor" d="M8.2 11.2V5.8a1.3 1.3 0 0 1 2.6 0v4.2h.2V4.7a1.3 1.3 0 0 1 2.6 0v5.3h.2V5.5a1.3 1.3 0 0 1 2.6 0v5.8h.2V7.6a1.3 1.3 0 0 1 2.6 0V14c0 3.4-2.2 6-5.7 6.5-2.6.4-5.3-.7-6.8-2.8L5 15.2c-.5-.7-.4-1.7.3-2.2.7-.5 1.7-.4 2.2.3l.7 1v-3.1z"/>',
     play: '<path fill="currentColor" d="M8 5.2v13.6l11-6.8L8 5.2z"/>',
@@ -10399,7 +10400,7 @@ function renderNote() {
   const regionOn = !!lotRegion() && !rangeMode;
   const keypad = keys
     .map((k) => {
-      if (k === '⌫') return `<button type="button" class="key muted" data-act="back">⌫</button>`;
+      if (k === '⌫') return `<button type="button" class="key key-back" data-act="back" aria-label="退回">${iconSvg('back')}</button>`;
       if (k === 'C' && regionOn) return `<button type="button" class="key key-ok" data-act="save">確認</button>`;
       if (k === 'C') return `<button type="button" class="key muted" data-act="clear">清除</button>`;
       return `<button type="button" class="key" data-act="digit" data-v="${k}">${k}</button>`;

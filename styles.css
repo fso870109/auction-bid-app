@@ -7241,6 +7241,30 @@ html.is-dragging .item-pick {
   white-space: nowrap;
   padding: 0;
 }
+/* v156 (Frank 12/05): 退格鍵改黃、圖示加大加粗；按鍵尺寸不變 */
+.note-screen .key.key-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #ffe500;
+  background-image: var(--gloss-yellow);
+  color: #111;
+  border-color: #ffe500;
+  padding: 0;
+  font-size: clamp(28px, 8vw, 40px);
+  line-height: 1;
+}
+.note-screen .key.key-back .ico-svg {
+  width: 1em;
+  height: 1em;
+  display: block;
+  margin: 0 auto;
+  flex: 0 0 auto;
+}
+.note-screen .key.key-back:active {
+  background: linear-gradient(180deg, #ffe500 0%, #e6c200 100%);
+  filter: none;
+}
 .region-sheet { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 .region-sheet p { margin-bottom: 8px; }
 .region-sheet .zone-grid {
