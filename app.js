@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v156';
+const APP_VERSION = 'v157';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -3599,7 +3599,29 @@ function morningRefOf(id) {
   return { ref: Math.min(...refs), at };
 }
 
+/* v157 (Frank 12/06 「打號碼…好像有一點lag」): while one screen is being built (render pass) the
+   split cannot change, but the 拍賣中 page asked for it once per 3xxx cell (~4000 times a paint).
+   Work it out once per pass (never while a probe is set), and tidy the 號段 only once per pass;
+   any 起/現在/號段 write clears it. Outside a render pass nothing is cached. */
+let morningSplitMemo = null;
+let morningSegsNormPass = -1;
+
+function invalidateMorningSplit() {
+  morningSplitMemo = null;
+  morningSegsNormPass = -1;
+}
+
 function morningSplitInfo() {
+  if (renderPassActive && !morningSplitProbe) {
+    if (morningSplitMemo && morningSplitMemo.pass === renderPassId) return morningSplitMemo.info;
+    const info = computeMorningSplitInfo();
+    morningSplitMemo = { pass: renderPassId, info };
+    return info;
+  }
+  return computeMorningSplitInfo();
+}
+
+function computeMorningSplitInfo() {
   if (!state || !state.machines) return null;
   const pair = morningWaterPair();
   if (!pair) return null;
@@ -3628,7 +3650,10 @@ function morningOwnerOf(num) {
 
 /* Keep the two 水菜 台's stored 3xxx 號段 in step with today's split (key/lo/hi), one per key. */
 function normalizeMorningSegs() {
+  const inPass = renderPassActive && !morningSplitProbe;
+  if (inPass && morningSegsNormPass === renderPassId) return;
   const info = morningSplitInfo();
+  if (inPass) morningSegsNormPass = renderPassId;
   if (!info) return;
   const S = info.S;
   for (const m of [info.pair.L, info.pair.U]) {
@@ -3662,7 +3687,8 @@ function normalizeMorningSegs() {
 function withMorningProbe(probe, fn) {
   const prev = morningSplitProbe;
   morningSplitProbe = probe;
-  try { return fn(); } finally { morningSplitProbe = prev; }
+  invalidateMorningSplit();
+  try { return fn(); } finally { morningSplitProbe = prev; invalidateMorningSplit(); }
 }
 
 function seriesOf(n, half) {
@@ -4025,6 +4051,7 @@ function ensureSeriesPath(machineId, n, half, opts) {
 }
 
 function ensureSeriesPathInner(machineId, n, half, opts) {
+  invalidateMorningSplit();
   opts = opts || {};
   const h = half || state.currentHalf;
   const ser = seriesOf(n, h);
@@ -4061,6 +4088,7 @@ function setSeriesStart(machineId, start, half) {
 }
 
 function setSeriesStartInner(machineId, start, half) {
+  invalidateMorningSplit();
   const h = half || state.currentHalf;
   const n = parseInt(start, 10);
   if (!Number.isFinite(n)) return false;
@@ -7102,6 +7130,7 @@ function getAnchor(machineId, half) {
 }
 
 function writeAnchor(machineId, half, anchor) {
+  invalidateMorningSplit();
   const h = half || state.currentHalf;
   if (!state.progressAnchors) state.progressAnchors = defaultAnchors(state.machines);
   if (!state.progressAnchors[h]) state.progressAnchors[h] = {};
@@ -9986,6 +10015,7 @@ function render() {
   const paint = () => {
     let headerHtml, mainInner, navHtml, paddleHtml, modalHtml, planHtml, sumHtml;
     renderPassId += 1;
+    invalidateMorningSplit();
     renderPassActive = true;
     try {
       headerHtml = renderHeader();
