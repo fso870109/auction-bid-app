@@ -4,6 +4,11 @@
 # Taipei Monday mornings (= UTC Sunday evening) are NOT pinged.
 # Render free web services sleep after 15 minutes idle, so the last ping keeps it up until ~07:15.
 # GET /health only returns {"ok":true,...}; it reads/writes nothing.
+# 12/06: GitHub ran only 2 of ~34 slots on Sun 12/6 (07:20, 07:57 Taipei, an hour late) - the
+# cron and the UTC weekday shift are right; GitHub delays/drops scheduled runs. The main pinger is
+# now the Cloudflare Worker auction-bid-keepawake (keepawake-worker/, every 5 min 01:25–06:55
+# Taipei Tue–Sun); this workflow is the backup. A run that GitHub starts outside 01:15–07:05
+# Taipei is skipped, so late runs do not wake the server in the daytime.
 # To turn off: delete this file, or GitHub → Actions → "Keep sync server awake" → ⋯ → Disable workflow.
 name: Keep sync server awake
 
@@ -30,6 +35,10 @@ jobs:
     steps:
       - name: Ping /health
         run: |
+          hm=$(TZ=Asia/Taipei date +%H%M); hm=$((10#$hm))
+          if [ "${{ github.event_name }}" = "schedule" ] && { [ $hm -lt 115 ] || [ $hm -gt 705 ]; }; then
+            echo "started late ($(TZ=Asia/Taipei date +%H:%M) Taipei, outside the auction window): skip"; exit 0
+          fi
           for i in 1 2 3; do
             code=$(curl -s -o body.txt -w '%{http_code}' --max-time 90 "https://auction-bid-sync.onrender.com/health?src=gh-keepalive" || echo 000)
             echo "try $i: HTTP $code $(cat body.txt 2>/dev/null)"
