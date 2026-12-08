@@ -7548,3 +7548,10 @@ html.is-dragging .item-pick {
   .note-head .num.no-rg.has-rg-tag,
   .note-head .num.no-rg { padding-left: 6px; padding-right: 6px; }
 }
+
+/* v158: 清除這支手機全部資料 — large, easy-to-read confirm (Frank: poor eyesight) */
+.sheet.confirm-big h3 { font-size: 26px; line-height: 1.3; margin-bottom: 12px; }
+.sheet.confirm-big p { font-size: 21px; line-height: 1.55; font-weight: 600; }
+.sheet.confirm-big .sheet-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+.sheet.confirm-big .sheet-actions .btn { width: 100%; min-height: 64px; font-size: 22px; font-weight: 800; }
+.wipe-phone-btn { min-height: 52px; font-size: 18px; font-weight: 800; }

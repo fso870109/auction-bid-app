@@ -19,9 +19,30 @@ const ROOM_TTL_SEC = 60 * 60 * 24 * 30;
 const BODY_LIMIT = 1536 * 1024;
 const WS_MSG_LIMIT = 1536 * 1024; // v112: same as BODY_LIMIT; a too-big frame used to close the socket and jam the phone's queue
 const MAX_OPS = 200;
-const MAX_DEVICES = 12; // v112: a team room (was 2: a third phone or a re-installed phone could never be approved)
+// v158: a few limits can be lowered on a LOCAL test server only (never on Render).
+function localKnob(name, def) {
+  if (IS_RENDER) return def;
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : def;
+}
+const MAX_DEVICES = localKnob('MAX_DEVICES', 12); // v112: a team room (was 2: a third phone or a re-installed phone could never be approved)
 const MAX_PENDING = 5;
-const AUTO_APPROVE_DEVICES = 2; // the first two phones join on the invite alone; more need the owner's OK
+/* v158 (Frank 12/08 security fixes): every new phone needs the owner's 允許 (was: the first two
+   joined on the invite alone). Only a local test server may opt back in (old regression suites). */
+const AUTO_APPROVE_DEVICES = IS_RENDER ? 0 : Math.max(0, Number(process.env.AUTO_APPROVE_DEVICES) || 0);
+/* v158 limits: room creation, ops traffic, room count / size, client clocks. */
+const CREATE_PER_IP_HOUR = 6;
+const CREATE_GLOBAL_HOUR = 40;
+const MAX_ROOMS_MEM = 200;          // rooms held in memory at once
+const MAX_KV_KEYS = localKnob('MAX_KV_KEYS', 300);            // refuse NEW rooms when the store holds this many keys
+const KV_SOFT_BYTES = 18 * 1024 * 1024; // free Key Value is 25 MB (allkeys-lru: a full store evicts real rooms)
+const ROOM_MAX_BYTES = localKnob('ROOM_MAX_BYTES', 4 * 1024 * 1024); // a full room keeps updates/deletes but takes no new records
+const OPS_MSG_BURST = 30;
+const OPS_MSG_PER_SEC = 5;
+const OPS_COUNT_BURST = 4000;
+const OPS_COUNT_PER_SEC = 200;
+const HTTP_PER_IP_MIN = 90;
+const MAX_SKEW_MS = 10 * 60 * 1000; // a record stamped later than server time + 10 min is set to server time
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const JOIN_ERROR = '無法加入這個房間';
 const RETRY_ERROR = '請稍後再試';
@@ -33,10 +54,12 @@ if (!process.env.SYNC_SECRET) {
   console.log('SYNC_SECRET not set; using a process-local key (restore tickets will not survive restarts)');
 }
 
-const SERVER_VERSION = 'v146';
+const SERVER_VERSION = 'v158';
 const OUTAGE_FROM = Date.parse('2026-12-03T16:55:00Z'); // 12/4 00:55 Taipei: free Key Value restarted (rooms wiped)
 const OUTAGE_TO = Date.parse('2026-12-03T19:03:00Z');   // 12/4 03:03 Taipei: v145 server live
 const rooms = new Map();
+/* v158: kicking a phone moves the room to a new secret; old secret -> new secret (also kept in the store). */
+const movedCodes = new Map();
 let redis = null;
 
 /* ---------- Global auction progress (shared by every room) ----------
@@ -177,6 +200,21 @@ function gpBroadcast(day, msg) {
   }
 }
 
+async function gpAuthOk(ws, msg) {
+  const now = Date.now();
+  if (ws.gpAuthUntil && ws.gpAuthUntil > now) return true;
+  const code = String(msg.code || '');
+  const dev = msg.deviceId;
+  const tok = msg.token;
+  if (!isSecret(code) || !goodDeviceId(dev) || typeof tok !== 'string' || !tok) return false;
+  const room = await loadRoom(code);
+  if (!room || room.legacy) return false;
+  const rec = room.devices[dev];
+  if (!rec || !rec.approved || rec.revoked || !tokenOk(rec, tok)) return false;
+  ws.gpAuthUntil = now + 60000;
+  return true;
+}
+
 async function gpHandle(ws, ip, msg) {
   if (!ws.originOk) { send(ws, { type: 'gp-error', error: 'origin' }); return; }
   if (msg.type === 'gp-sub') {
@@ -195,6 +233,8 @@ async function gpHandle(ws, ip, msg) {
     const mid = String(msg.mid || '');
     if (!gpDayOk(day) || !gpKeyOk(half, mid)) { send(ws, { type: 'gp-error', error: 'key' }); return; }
     if (!gpRateOk(ip, msg.gpId || ws.gpId)) { send(ws, { type: 'gp-error', error: 'rate' }); return; }
+    // v158: only an approved phone of a sync room may post progress (anyone may still read it).
+    if (!(await gpAuthOk(ws, msg))) { send(ws, { type: 'gp-error', error: 'auth', day, half, mid }); return; }
     const entry = gpNormalize(msg);
     const key = half + '|' + mid;
     const map = await gpLoadDay(day);
@@ -314,6 +354,7 @@ function ticketRole(code, deviceId, ticket) {
 /* Ticket for this phone's role. A stand-in owner (room rebuilt by a member) only gets a
    member ticket, so it can never out-rank the real owner after another wipe. */
 function ticketFor(room, code, deviceId) {
+  code = (room && room.secret) || code;
   const real = deviceId === room.ownerDeviceId && !room.provisionalOwner;
   return restoreTicket(code, deviceId, real ? 'owner' : 'member');
 }
@@ -330,7 +371,7 @@ function rebuildRoom(code, body, role) {
   room.rebuiltAt = Date.now();
   if (body && body.snapshot) room.snap = adoptSnapshot(body.snapshot);
   rooms.set(code, room);
-  console.log('room rebuilt from a phone', code.slice(0, 4) + '…', role || 'no-ticket');
+  console.log('room rebuilt from a phone room=' + roomTag(code) + ' ' + (role || 'no-ticket'));
   return room;
 }
 /* Put a phone back in as approved, keeping the token it already has. */
@@ -357,7 +398,18 @@ function readmitDevice(room, deviceId, body, role) {
   return tok;
 }
 
+/* v158: on Render the leftmost X-Forwarded-For is whatever the client sent (Render only appends),
+   so per-phone/IP limits used it to be dodged. Render is fronted by Cloudflare, which sets
+   CF-Connecting-IP to the real client and refuses a client-supplied one. Local test servers
+   keep reading X-Forwarded-For so tests can act as different phones. */
 function clientIp(req) {
+  if (IS_RENDER) {
+    const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+    if (cf) return cf;
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((v) => v.trim()).filter(Boolean);
+    if (xff.length) return xff[xff.length - 1];
+    return String(req.socket.remoteAddress || '');
+  }
   return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 }
 
@@ -470,7 +522,29 @@ function getCached(code) {
 }
 
 const roomLoads = new Map();
+async function movedTarget(code) {
+  if (movedCodes.has(code)) return movedCodes.get(code);
+  if (!redis) return '';
+  try {
+    const to = await redis.get('moved:' + code);
+    if (to && isSecret(to)) { movedCodes.set(code, to); return to; }
+  } catch (err) { console.error('redis get moved', err.message); }
+  return '';
+}
+
+/* v158: a room whose secret was rotated (a phone was kicked) is still found by its old secret, so
+   an approved phone that was offline at that moment gets the new secret on its next login. */
 async function loadRoom(code) {
+  let c = code;
+  for (let hop = 0; hop < 6 && c; hop++) {
+    const r = await loadRoomExact(c);
+    if (r) return r;
+    c = await movedTarget(c);
+  }
+  return null;
+}
+
+async function loadRoomExact(code) {
   if (rooms.has(code)) return getCached(code);
   // v112: two phones reconnecting at the same moment (server restart / wake-up) each
   // read Redis and each made their own room object; the second replaced the first in
@@ -499,6 +573,8 @@ async function loadRoomFromStore(code) {
           // (Taipei) outage were not marked; treat them as rebuilt so the other phones get back in.
           if (!room.rebuiltAt && room.createdAt >= OUTAGE_FROM && room.createdAt <= OUTAGE_TO) room.rebuiltAt = room.createdAt;
           room.snap = data.snap;
+          clampSnapshot(room.snap);
+          room.bytes = raw.length;
         } else if (data && data.lots) {
           // Legacy snapshot-only record (old 6-digit rooms)
           room = emptyRoom(code, data.label || '舊房', '');
@@ -534,9 +610,11 @@ function pruneTombstones(r) {
 }
 
 async function persistRoom(code) {
-  if (!redis) return;
-  const r = rooms.get(code);
+  let r = rooms.get(code);
+  if (!r && movedCodes.has(code)) r = rooms.get(movedCodes.get(code));
   if (!r) return;
+  code = r.secret;
+  if (!redis) { r.bytes = JSON.stringify(r.snap || {}).length; return; }
   pruneTombstones(r);
   try {
     const payload = JSON.stringify({
@@ -549,6 +627,7 @@ async function persistRoom(code) {
       rebuiltAt: r.rebuiltAt || 0,
       snap: r.snap
     });
+    r.bytes = payload.length;
     await redis.set('room:' + code, payload, { EX: ROOM_TTL_SEC });
   } catch (err) {
     console.error('redis set', err.message);
@@ -568,7 +647,178 @@ function adoptSnapshot(raw) {
     };
   }
   base.rev = Number(raw.rev) || 0;
+  clampSnapshot(base);
   return base;
+}
+
+/* ---------- v158: client clocks ----------
+   Conflicts are settled by the phones' own clocks (newest stamp wins). A phone whose clock runs
+   far ahead (or a bad client) could stamp a record years ahead and win every later edit, or leave
+   a deletion that blocks that lot for ever. Stamps later than server time + 10 min are set to now. */
+function clampTsValue(v, max, now) {
+  if (v == null || typeof v === 'object') return v;
+  const n = Number(v);
+  return Number.isFinite(n) && n > max ? now : v;
+}
+function clampClocks(obj, max, now, depth) {
+  if (!obj || typeof obj !== 'object' || depth > 8) return 0;
+  let n = 0;
+  if (Array.isArray(obj)) {
+    for (const x of obj) n += clampClocks(x, max, now, depth + 1);
+    return n;
+  }
+  for (const k of Object.keys(obj)) {
+    const v = obj[k];
+    if ((k === 'ts' || k === 'updatedAt') && (v == null || typeof v !== 'object')) {
+      const c = clampTsValue(v, max, now);
+      if (c !== v) { obj[k] = c; n++; }
+    } else if (k === 'fieldTs' && v && typeof v === 'object') {
+      for (const f of Object.keys(v)) {
+        const c = clampTsValue(v[f], max, now);
+        if (c !== v[f]) { v[f] = c; n++; }
+      }
+    } else if (v && typeof v === 'object') {
+      n += clampClocks(v, max, now, depth + 1);
+    }
+  }
+  return n;
+}
+function clampOps(ops) {
+  const now = Date.now();
+  const max = now + MAX_SKEW_MS;
+  let n = 0;
+  for (const op of ops || []) {
+    if (!op || typeof op !== 'object') continue;
+    const c = clampTsValue(op.ts, max, now);
+    if (c !== op.ts) { op.ts = c; n++; }
+    if (op.payload && typeof op.payload === 'object') n += clampClocks(op.payload, max, now, 0);
+    if (op.value && typeof op.value === 'object') n += clampClocks(op.value, max, now, 0);
+  }
+  return n;
+}
+function clampSnapshot(snap) {
+  if (!snap || typeof snap !== 'object') return 0;
+  const now = Date.now();
+  const max = now + MAX_SKEW_MS;
+  let n = 0;
+  for (const k of ['lots', 'planItems', 'kv']) {
+    if (snap[k] && typeof snap[k] === 'object') n += clampClocks(snap[k], max, now, 0);
+  }
+  const tomb = snap.tombstones;
+  if (tomb && typeof tomb === 'object') {
+    for (const k of ['lots', 'plan']) {
+      const m = tomb[k];
+      if (!m || typeof m !== 'object') continue;
+      for (const id of Object.keys(m)) {
+        const c = clampTsValue(m[id], max, now);
+        if (c !== m[id]) { m[id] = c; n++; }
+      }
+    }
+  }
+  const rv = clampTsValue(snap.rev, max, now);
+  if (rv !== snap.rev) { snap.rev = rv; n++; }
+  return n;
+}
+
+/* ---------- v158: room size ----------
+   A room over ROOM_MAX_BYTES keeps changes to its existing records (and deletions) but takes no
+   new ones, so one room cannot fill the free store (which would push other rooms out). */
+function sizeGuard(room, ops) {
+  if (!room || (room.bytes || 0) < ROOM_MAX_BYTES) return { ops, dropped: 0 };
+  const snap = room.snap || {};
+  const keep = ops.filter((op) => {
+    if (op.kind === 'lot-delete' || op.kind === 'plan-delete') return true;
+    if (op.kind === 'lot-upsert') return !!(op.payload && snap.lots && snap.lots[op.payload.id]);
+    if (op.kind === 'plan-upsert') return !!(op.payload && snap.planItems && snap.planItems[op.payload.id]);
+    if (op.kind === 'kv') return !!(snap.kv && snap.kv[op.key]);
+    return false;
+  });
+  return { ops: keep, dropped: ops.length - keep.length };
+}
+
+/* ---------- v158: rate limits ---------- */
+const createBuckets = new Map();
+let createGlobal = { n: 0, start: Date.now() };
+function createAllowed(ip) {
+  const now = Date.now();
+  if (now - createGlobal.start > 3600000) createGlobal = { n: 0, start: now };
+  let b = createBuckets.get(ip);
+  if (!b || now - b.start > 3600000) b = { n: 0, start: now };
+  if (b.n >= CREATE_PER_IP_HOUR || createGlobal.n >= CREATE_GLOBAL_HOUR) return false;
+  b.n += 1;
+  createGlobal.n += 1;
+  createBuckets.set(ip, b);
+  return true;
+}
+let capCache = { at: 0, ok: true };
+async function capacityOk() {
+  if (rooms.size >= MAX_ROOMS_MEM) return false;
+  if (!redis) return true;
+  const now = Date.now();
+  if (IS_RENDER && now - capCache.at < 60000) return capCache.ok;
+  let ok = true;
+  try {
+    const keys = await redis.dbSize();
+    const info = await redis.info('memory');
+    const m = /used_memory:(\d+)/.exec(String(info || ''));
+    const used = m ? Number(m[1]) : 0;
+    ok = keys < MAX_KV_KEYS && used < KV_SOFT_BYTES;
+  } catch (err) {
+    console.error('redis capacity', err.message);
+  }
+  capCache = { at: now, ok };
+  return ok;
+}
+const httpBuckets = new Map();
+function httpRateOk(ip) {
+  const now = Date.now();
+  let b = httpBuckets.get(ip);
+  if (!b || now - b.start > 60000) b = { n: 0, start: now };
+  b.n += 1;
+  httpBuckets.set(ip, b);
+  if (httpBuckets.size > 5000) httpBuckets.clear();
+  return b.n <= HTTP_PER_IP_MIN;
+}
+function opsRateOk(ws, count) {
+  const now = Date.now();
+  const b = ws.opsBucket || (ws.opsBucket = { m: OPS_MSG_BURST, o: OPS_COUNT_BURST, t: now });
+  const dt = Math.max(0, (now - b.t) / 1000);
+  b.t = now;
+  b.m = Math.min(OPS_MSG_BURST, b.m + dt * OPS_MSG_PER_SEC);
+  b.o = Math.min(OPS_COUNT_BURST, b.o + dt * OPS_COUNT_PER_SEC);
+  if (b.m < 1 || b.o < count) return false;
+  b.m -= 1;
+  b.o -= count;
+  return true;
+}
+
+/* ---------- v158: kick = new room secret ----------
+   The secret is the invite. A removed phone still knows it, so the room moves to a new secret
+   and every phone still in the room gets it (online now, or on its next login via the old one). */
+async function rotateRoomSecret(room) {
+  const old = room.secret;
+  const next = newSecret();
+  room.secret = next;
+  rooms.set(next, room);
+  rooms.delete(old);
+  movedCodes.set(old, next);
+  for (const [o, n] of movedCodes) if (n === old) movedCodes.set(o, next);
+  await persistRoom(next);
+  if (redis) {
+    try {
+      await redis.set('moved:' + old, next, { EX: ROOM_TTL_SEC });
+      await redis.del('room:' + old);
+    } catch (err) { console.error('redis rotate', err.message); }
+  }
+  for (const ws of room.clients) {
+    const d = room.devices[ws.deviceId];
+    if (!d || d.revoked) continue; // the removed phone never learns the new secret
+    ws.roomCode = next;
+    // Waiting phones get the new secret only when the owner lets them in (the 'approved' message).
+    if (ws.authed && d.approved) send(ws, { type: 'room-moved', code: next, label: room.label, restoreToken: ticketFor(room, next, ws.deviceId) });
+  }
+  console.log('[rotate] room=' + roomTag(old) + ' -> ' + roomTag(next) + ' n=' + room.clients.size);
+  return next;
 }
 
 function validOps(ops) {
@@ -590,8 +840,11 @@ function mergeIncoming(room, body) {
   if (Array.isArray(body.ops)) ops.push(...goodOps(body.ops));
   if (body.snapshot && typeof body.snapshot === 'object') ops.push(...snapshotToOps(body.snapshot));
   if (!ops.length) return [];
-  const { applied } = applyOps(room.snap, ops);
-  return applied ? ops : [];
+  clampOps(ops);
+  const g = sizeGuard(room, ops);
+  if (!g.ops.length) return [];
+  const { applied } = applyOps(room.snap, g.ops);
+  return applied ? g.ops : [];
 }
 
 function broadcast(room, except, msg) {
@@ -667,6 +920,10 @@ const server = http.createServer(async (req, res) => {
   const ip = clientIp(req);
 
   try {
+    if (req.method === 'POST' && url.pathname.startsWith('/api/') && !httpRateOk(ip)) {
+      json(res, 429, { error: RETRY_ERROR });
+      return;
+    }
     if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/api/health')) {
       json(res, 200, { ok: true, redis: !!redis });
       return;
@@ -681,6 +938,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/rooms') {
       if (isLocked(ip, '')) { json(res, 429, { error: RETRY_ERROR }); return; }
+      if (!(await capacityOk())) { console.log('[create] refused: store full'); json(res, 503, { error: '伺服器空間已滿，請稍後再試' }); return; }
+      if (!createAllowed(ip)) { console.log('[create] refused: rate'); json(res, 429, { error: RETRY_ERROR }); return; }
       const body = await readBody(req);
       const secret = newSecret();
       const room = emptyRoom(secret, newLabel(), '');
@@ -718,7 +977,8 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       // v145: room record lost - rebuild it from this phone (it holds the secret and the data).
-      if (!room && goodDeviceId(deviceId)) {
+      // v158: only a phone with this room's restore ticket (it was in the room) may rebuild it.
+      if (!room && goodDeviceId(deviceId) && tRole) {
         room = rebuildRoom(code, body, tRole);
         const tok = readmitDevice(room, deviceId, body, tRole);
         await persistRoom(code);
@@ -742,24 +1002,19 @@ const server = http.createServer(async (req, res) => {
       // v145: a phone that was in this room (valid ticket) but is not in the record
       // (record rebuilt by another phone, or approved before tickets were handed out) comes straight back.
       const known = deviceId && room.devices[deviceId];
-      // Phones still on v144 send no ticket: inside a day after a rebuild, a reconnecting
-      // phone (it sends its old device token; a fresh invite does not) also comes back.
-      /* v146: a phone the room already knows as approved, whose saved token no longer
-         matches (its join answer was lost while the server woke up, or another phone
-         rebuilt the record), is taken back instead of being turned into a new 3rd-phone
-         request that waits for approval (and loses its approval). */
-      const tokenLost = !tRole && known && known.approved && !known.revoked && !tokenOk(known, body.deviceToken) &&
-        typeof body.deviceToken === 'string' && body.deviceToken.length >= 16;
-      const rebuiltGrace = !tRole && !known && room.rebuiltAt && Date.now() - room.rebuiltAt < 24 * 60 * 60 * 1000 &&
-        goodDeviceId(deviceId) && typeof body.deviceToken === 'string' && body.deviceToken.length >= 16;
-      if ((tRole || rebuiltGrace || tokenLost) && !(known && known.revoked) && !(known && known.approved && tokenOk(known, body.deviceToken)) && approvedCount(room) < MAX_DEVICES) {
+      /* v158: only the restore ticket brings a phone back without the owner's OK. The v146
+         "token lost" and "24 h after a rebuild" ways in needed only the secret and a phone id
+         (ids are shown to every member), so a removed phone could take any phone's place.
+         A phone the room already has (approved) may come back even when the room is full. */
+      const knownOk = !!(known && known.approved && !known.revoked);
+      if (tRole && !(known && known.revoked) && !(knownOk && tokenOk(known, body.deviceToken)) && (knownOk || approvedCount(room) < MAX_DEVICES)) {
         const tok = readmitDevice(room, deviceId, body, tRole);
         const merged = mergeIncoming(room, body);
         await persistRoom(code);
         recordSuccess(ip, deviceId);
         if (merged.length) broadcast(room, null, { type: 'ops', ops: merged, from: deviceId });
         broadcast(room, null, { type: 'devices', devices: publicDevices(room, ''), pending: publicPending(room) });
-        slog('join', code, deviceId, 'readmit:' + (tRole ? 'ticket-' + tRole : (tokenLost ? 'token-lost' : 'rebuilt-grace')), lx);
+        slog('join', code, deviceId, 'readmit:ticket-' + tRole, lx);
         const role = deviceId === room.ownerDeviceId ? 'owner' : 'member';
         json(res, 200, membershipPayload(room, deviceId, {
           deviceToken: tok,
@@ -784,6 +1039,14 @@ const server = http.createServer(async (req, res) => {
           snapshot: room.snap,
           restoreToken: ticketFor(room, code, deviceId)
         }));
+        return;
+      }
+      /* v158: after a phone was removed the room moved to a new secret; the old one is no
+         longer an invite. Only phones already approved (above) come back with it. */
+      if (code !== room.secret) {
+        recordFail(ip, deviceId, true);
+        slog('join', code, deviceId, 'old-secret', lx);
+        json(res, 403, { error: JOIN_ERROR });
         return;
       }
       // Rejoin of a still-pending request
@@ -834,7 +1097,10 @@ const server = http.createServer(async (req, res) => {
         json(res, 403, { error: JOIN_ERROR });
         return;
       }
-      const id = deviceId && /^[A-Za-z0-9_-]{8,64}$/.test(deviceId) ? deviceId : newId();
+      /* v158: a request that names a phone the room already has (but without its token or
+         ticket) gets an id of its own. Before, it overwrote that phone's record and put the
+         real phone back to "waiting". The app keeps whatever deviceId the server returns. */
+      const id = goodDeviceId(deviceId) && !room.devices[deviceId] ? deviceId : newId();
       const tok = newToken();
       const requestId = newId();
       const joinName = sanitizeName(body && body.name);
@@ -935,7 +1201,7 @@ const server = http.createServer(async (req, res) => {
         for (const ws of room.clients) {
           if (ws.deviceId === target) {
             ws.authed = true;
-            send(ws, { type: 'approved', snapshot: room.snap, devices: publicDevices(room, target), restoreToken: restoreTicket(code, target, 'member') });
+            send(ws, { type: 'approved', code: room.secret, label: room.label, snapshot: room.snap, devices: publicDevices(room, target), restoreToken: ticketFor(room, code, target) });
           }
         }
         broadcast(room, null, { type: 'devices', devices: publicDevices(room, ''), pending: publicPending(room) });
@@ -965,8 +1231,8 @@ const server = http.createServer(async (req, res) => {
       for (const [id, p] of Object.entries(room.pending || {})) {
         if (p.deviceId === target) delete room.pending[id];
       }
-      await persistRoom(code);
       kickDeviceSockets(room, target, 'kicked');
+      await rotateRoomSecret(room);
       broadcast(room, null, { type: 'devices', devices: publicDevices(room, ''), pending: publicPending(room) });
       json(res, 200, membershipPayload(room, body.deviceId));
       return;
@@ -1077,17 +1343,18 @@ wss.on('connection', (ws, req) => {
         const tRole = ticketRole(code, deviceId, msg.restoreToken);
         const hasTok = goodDeviceId(deviceId) && typeof msg.token === 'string' && msg.token.length >= 16;
         let how = '';
-        if (!room && hasTok) {
-          room = rebuildRoom(code, { name: msg.name }, tRole);
-          how = 'rebuilt-room';
-        } else if (room && hasTok && !(rec && rec.revoked) && (rec ? true : approvedCount(room) < MAX_DEVICES)) {
-          if (tRole) how = 'ticket-' + tRole;
-          else if (!rec && room.rebuiltAt && Date.now() - room.rebuiltAt < 24 * 60 * 60 * 1000) how = 'rebuilt-grace';
-          else if (rec && rec.approved && !tokenOk(rec, msg.token)) how = 'token-lost';
+        // v158: only a phone with this room's restore ticket is rebuilt / taken back here.
+        if (tRole && hasTok) {
+          if (!room) {
+            room = rebuildRoom(code, { name: msg.name }, tRole);
+            how = 'rebuilt-room';
+          } else if (!(rec && rec.revoked) && ((rec && rec.approved) || approvedCount(room) < MAX_DEVICES)) {
+            how = 'ticket-' + tRole;
+          }
         }
         if (how) {
           readmitDevice(room, deviceId, { deviceToken: msg.token, name: msg.name }, tRole);
-          await persistRoom(code);
+          await persistRoom(room.secret);
           rec = room.devices[deviceId];
           slog('auth', code, deviceId, 'rescued:' + how, lx);
         }
@@ -1105,7 +1372,7 @@ wss.on('connection', (ws, req) => {
         await persistRoom(code);
       }
       recordSuccess(ip, deviceId);
-      ws.roomCode = code;
+      ws.roomCode = room.secret;
       ws.deviceId = deviceId;
       ws.token = msg.token;
       room.clients.add(ws);
@@ -1128,6 +1395,7 @@ wss.on('connection', (ws, req) => {
         type: 'hello',
         serverVersion: SERVER_VERSION,
         status: 'approved',
+        code: room.secret, // v158: a rotated room tells a phone that logged in with the old secret
         snapshot: room.snap,
         label: room.label,
         role,
@@ -1154,10 +1422,23 @@ wss.on('connection', (ws, req) => {
       return;
     }
     if (msg.type === 'ops') {
-      const ops = goodOps(msg.ops);
+      let ops = goodOps(msg.ops);
       const count = Array.isArray(msg.ops) ? msg.ops.length : 0;
+      // v158: too much traffic from one phone - not applied and not acked; the phone sends it again later.
+      if (!opsRateOk(ws, Math.min(count, 2000))) {
+        if (!ws.busyLogged || Date.now() - ws.busyLogged > 60000) { ws.busyLogged = Date.now(); slog('ops', ws.roomCode, ws.deviceId, 'busy', { n: count }); }
+        send(ws, { type: 'busy', seq: msg.seq, retryMs: 3000 });
+        return;
+      }
       rec.lastSeen = Date.now();
       if (typeof msg.appVersion === 'string') rec.appVersion = msg.appVersion.slice(0, 16);
+      clampOps(ops);
+      const g = sizeGuard(room, ops);
+      ops = g.ops;
+      if (g.dropped) {
+        slog('ops', ws.roomCode, ws.deviceId, 'room-full', { n: g.dropped });
+        send(ws, { type: 'room-full', dropped: g.dropped });
+      }
       const { applied } = ops.length ? applyOps(room.snap, ops) : { applied: 0 };
       if (applied) {
         await persistRoom(ws.roomCode);

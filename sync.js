@@ -542,7 +542,7 @@ function writeStampsToState(next) {
 
 function persistSyncState() {
   if (typeof writeStateSoon === 'function') writeStateSoon();
-  else { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* ignore */ } }
+  else if (!window.__wipingPhone) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* ignore */ } }
 }
 
 function applyMembership(data) {
@@ -1148,7 +1148,9 @@ function openSyncSocket() {
       state.syncPending = false;
       lastSyncError = ''; // v145: a stale 無法加入 stayed in 設定 after the phone was back in sync
       syncLastProblem = '';
+      syncBackoffN = 0; // v158: a good login resets the reconnect wait
       applyMembership({
+        code: isSyncSecret(msg.code) ? msg.code : undefined, // v158: room moved to a new secret while this phone was away
         label: msg.label,
         role: msg.role,
         restoreToken: msg.restoreToken,
@@ -1174,7 +1176,7 @@ function openSyncSocket() {
       ws._authed = true;
       state.syncPending = false;
       lastSyncError = '';
-      applyMembership({ status: 'approved', role: msg.role || 'member', devices: msg.devices, restoreToken: msg.restoreToken });
+      applyMembership({ code: isSyncSecret(msg.code) ? msg.code : undefined, label: msg.label, status: 'approved', role: msg.role || 'member', devices: msg.devices, restoreToken: msg.restoreToken });
       markSyncOk();
       persistSyncState();
       if (msg.snapshot) {
@@ -1203,6 +1205,28 @@ function openSyncSocket() {
       syncSentSeq = 0;
       if ((state.syncQueue || []).length) flushSync();
       else setSyncStatus('online');
+    } else if (msg.type === 'room-moved') {
+      /* v158: a phone was removed, so the room got a new secret (the old invite no longer works). */
+      if (isSyncSecret(msg.code)) {
+        state.syncRoom = msg.code;
+        if (msg.restoreToken) state.syncRestoreToken = msg.restoreToken;
+        if (msg.label) state.syncLabel = msg.label;
+        persistSyncState();
+        toast('房間換了新的邀請碼（移除手機後自動更換）');
+        if (typeof render === 'function') render();
+      }
+    } else if (msg.type === 'busy') {
+      /* v158: the server asked this phone to slow down; nothing was saved, so send it again later. */
+      if (msg.seq != null && msg.seq !== syncSentSeq) return;
+      syncSentCount = 0;
+      syncSentSeq = 0;
+      const wait = Math.max(1000, Number(msg.retryMs) || 3000);
+      setTimeout(flushSync, wait + Math.round(Math.random() * 1000));
+    } else if (msg.type === 'room-full') {
+      if (!syncRoomFullToasted) {
+        syncRoomFullToasted = true;
+        toast('同步房間的資料太多，新的抄號先只存在這支手機');
+      }
     } else if (msg.type === 'join-request') {
       if (!Array.isArray(state.syncJoinRequests)) state.syncJoinRequests = [];
       if (msg.request && !state.syncJoinRequests.some((r) => r.requestId === msg.request.requestId)) {
@@ -1284,6 +1308,7 @@ function closeSyncSocket() {
   clearTimeout(syncProbeTimer);
   syncProbeTimer = null;
   clearTimeout(syncTimer);
+  syncTimer = null;
   syncSentCount = 0;
   syncSentSeq = 0;
   const ws = syncWs;
@@ -1298,10 +1323,20 @@ function closeSyncSocket() {
   }
 }
 
+/* v158: wait longer after each failed try (2 s, 4 s, 8 s … up to 30 s), with a random part so
+   phones do not all knock at the same moment when the server wakes up. A good login resets it. */
+let syncBackoffN = 0;
+let syncRoomFullToasted = false;
+function backoffDelay(n, base, max) {
+  const d = Math.min(max, base * Math.pow(2, Math.max(0, n)));
+  return Math.round(d * (0.7 + Math.random() * 0.6));
+}
 function scheduleReconnect(ms) {
   clearTimeout(syncTimer);
   if (!state || !state.syncRoom || isLegacyRoom(state.syncRoom)) return;
-  syncTimer = setTimeout(connectSync, ms || 2000);
+  const wait = ms ? Math.round(ms * (0.8 + Math.random() * 0.4)) : backoffDelay(syncBackoffN, 2000, 30000);
+  if (!ms) syncBackoffN = Math.min(syncBackoffN + 1, 8);
+  syncTimer = setTimeout(() => { syncTimer = null; connectSync(); }, wait);
 }
 
 function maybePromptJoin(request) {
@@ -1933,6 +1968,7 @@ function retrySyncNow() {
   syncConnecting = false;
   closeSyncSocket();
   clearTimeout(syncTimer);
+  syncBackoffN = 0;
   setSyncStatus(state.syncPending ? 'pending' : 'connecting');
   toast('重新連線中…');
   connectSync();
@@ -2038,6 +2074,7 @@ function initSync() {
     if (syncWs && syncWs.readyState === 1 && !syncWs._authed && syncWs._openedAt && Date.now() - syncWs._openedAt > 8000) {
       closeSyncSocket();
     }
+    if (syncTimer) return; // v158: a reconnect is already waiting (backoff)
     connectSync();
   }, 3000);
 }

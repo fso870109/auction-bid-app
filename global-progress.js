@@ -91,6 +91,7 @@ function gpPendingMap() {
 }
 
 function gpPersist() {
+  if (window.__wipingPhone) return;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* ignore */ }
 }
 
@@ -134,7 +135,20 @@ function onGlobalProgressSaved() {
   }
 }
 
+/* v158: the server only takes progress from an approved phone of a sync room; it is read by everyone. */
+function gpCreds() {
+  if (!state || !state.syncRoom || state.syncPending || !state.syncDeviceToken) return null;
+  if (typeof isSyncSecret === 'function' && !isSyncSecret(state.syncRoom)) return null;
+  return { code: state.syncRoom, deviceId: state.syncDeviceId, token: state.syncDeviceToken };
+}
+function gpCanPost() { return !!gpCreds(); }
+
 function gpSend(msg) {
+  if (msg && msg.type === 'gp-set') {
+    const c = gpCreds();
+    if (!c) return false;
+    Object.assign(msg, c);
+  }
   if (!gpWs || gpWs.readyState !== 1) return false;
   try { gpWs.send(JSON.stringify(msg)); return true; } catch { return false; }
 }
@@ -147,6 +161,7 @@ function gpFlush() {
   const pending = gpPendingMap();
   const keys = Object.keys(pending);
   if (!keys.length) return;
+  if (!gpCanPost()) return; // kept until this phone is in a sync room
   for (const k of keys) {
     const p = pending[k];
     if (!p || p.day !== state.day) { delete pending[k]; continue; }
@@ -250,6 +265,7 @@ function gpSetStatus(s) {
 
 function gpStatusLabel() {
   if (!globalProgressOn()) return '已關閉，只用自己這支手機的進度';
+  if (gpStatus === 'online' && !gpCanPost()) return '已連線，看得到大家的進度；加入同步房間後才會分享自己的進度';
   if (gpStatus === 'online') return '已連線，大家看到同一個進度';
   if (gpStatus === 'connecting') return '連線中…';
   return '目前離線，先記在這支手機，連上後會補送';
@@ -285,6 +301,7 @@ function gpConnect() {
     if (msg.type === 'gp-snap') {
       if (msg.day !== state.day) { gpSubscribe(); return; }
       gpSubDay = msg.day;
+      gpBackoffN = 0;
       gpSetStatus('online');
       let changed = false;
       for (const e of msg.entries || []) {
@@ -336,13 +353,18 @@ function gpSubscribe() {
   gpSend({ type: 'gp-sub', day: state.day, gpId: gpEnsureId() });
 }
 
+let gpBackoffN = 0;
 function gpScheduleRetry(ms) {
   clearTimeout(gpRetry);
-  gpRetry = setTimeout(gpConnect, ms || 3000);
+  // v158: 3 s, 6 s, 12 s … up to 30 s, with a random part (reset when connected).
+  const base = ms || Math.min(30000, 3000 * Math.pow(2, gpBackoffN));
+  gpBackoffN = Math.min(gpBackoffN + 1, 6);
+  gpRetry = setTimeout(() => { gpRetry = null; gpConnect(); }, Math.round(base * (0.7 + Math.random() * 0.6)));
 }
 
 function gpDisconnect() {
   clearTimeout(gpRetry);
+  gpRetry = null;
   const ws = gpWs;
   gpWs = null;
   gpSubDay = '';
@@ -391,7 +413,7 @@ function initGlobalProgress() {
       gpResendRunning();
       return;
     }
-    gpConnect();
+    if (!gpRetry) gpConnect(); // v158: a retry is already waiting (backoff)
   }, 3000);
   gpConnect();
 }

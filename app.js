@@ -1,7 +1,7 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v157';
+const APP_VERSION = 'v158';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4428,6 +4428,7 @@ function writeStateNow() {
     clearTimeout(stateWriteTimer);
     stateWriteTimer = null;
   }
+  if (window.__wipingPhone) return; // v158: 清除這支手機全部資料 in progress - write nothing back
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     stateWriteFailedToasted = false;
@@ -10690,6 +10691,60 @@ function renderLive() {
   return html;
 }
 
+/* v158 (Frank 12/08): 清除這支手機全部資料 - for a phone that is given away or lost.
+   Leaves the sync room (the server forgets this phone), then deletes everything this App keeps
+   on the phone: saved data, settings, room login, offline copy (cache) and the Service Worker. */
+function askWipePhone() {
+  const inRoom = !!(state && state.syncRoom);
+  modal = {
+    type: 'confirm',
+    big: true,
+    danger: true,
+    title: '清除這支手機全部資料？',
+    body: '這支手機上的抄號、計畫、設定' + (inRoom ? '，以及同步房間的登入' : '') +
+      '都會刪掉，不能復原。' + (inRoom ? '其他手機的資料不會被刪。' : ''),
+    cancel: '不要清除',
+    ok: '全部清除',
+    onOk: () => { modal = null; wipePhone(); }
+  };
+  render();
+}
+
+async function wipePhone() {
+  toast('正在清除…');
+  try {
+    if (state && state.syncRoom && typeof leaveSyncRoom === 'function') {
+      const code = state.syncRoom;
+      const body = JSON.stringify({ code, deviceId: state.syncDeviceId, deviceToken: state.syncDeviceToken });
+      if (typeof closeSyncSocket === 'function') closeSyncSocket();
+      if (typeof syncBase === 'function' && state.syncDeviceToken) {
+        await Promise.race([
+          fetch(syncBase() + '/api/rooms/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}),
+          new Promise((r) => setTimeout(r, 3000))
+        ]);
+      }
+    }
+    if (typeof gpDisconnect === 'function') gpDisconnect();
+  } catch { /* still wipe */ }
+  window.__wipingPhone = true;
+  try { localStorage.clear(); } catch { /* ignore */ }
+  try { sessionStorage.clear(); } catch { /* ignore */ }
+  try {
+    if (window.caches && caches.keys) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch { /* ignore */ }
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch { /* ignore */ }
+  try { localStorage.clear(); } catch { /* ignore */ }
+  location.replace(location.pathname || './');
+}
+
 function renderSettings() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -10851,6 +10906,11 @@ function renderSettings() {
       <button type="button" class="btn primary" style="width:100%;margin-bottom:10px" data-act="open-summary">今日總結</button>
       <button type="button" class="btn danger" style="width:100%" data-act="new-day">開始新的一天（清空抄號）</button>
     </div>
+    <div class="setting-block">
+      <h2>換手機或手機不見</h2>
+      <p class="empty-hint" style="text-align:left;padding:0 0 10px;line-height:1.5">把這支手機上的抄號、計畫、設定和同步房間登入全部刪掉。</p>
+      <button type="button" class="btn danger wipe-phone-btn" style="width:100%" data-act="wipe-phone">清除這支手機全部資料</button>
+    </div>
     <p class="empty-hint app-version">版本 ${escapeHtml(APP_VERSION)}</p>
   `;
 }
@@ -10902,7 +10962,7 @@ function renderModal() {
   if (modal.type === 'sync-name' && typeof renderSyncNameModal === 'function') return renderSyncNameModal();
   if (modal.type === 'confirm') {
     return `<div class="overlay" data-act="modal-cancel">
-      <div class="sheet" data-stop="1">
+      <div class="sheet${modal.big ? ' confirm-big' : ''}" data-stop="1">
         <h3>${escapeHtml(modal.title)}</h3>
         <p>${escapeHtml(modal.body)}</p>
         <div class="sheet-actions">
@@ -12132,6 +12192,9 @@ function onClick(e) {
       break;
     case 'new-day':
       startNewDay(false);
+      break;
+    case 'wipe-phone':
+      askWipePhone();
       break;
     case 'modal-ok':
       if (modal?.onOk) modal.onOk();
