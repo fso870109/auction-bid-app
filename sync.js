@@ -64,9 +64,12 @@ function isLegacyRoom(code) {
 function normalizeInvite(raw) {
   let s = String(raw || '').trim();
   try {
-    if (/^https?:\/\//i.test(s) || /[?&]room=/.test(s)) {
+    if (/^https?:\/\//i.test(s) || /[?&]room=/.test(s) || /#join=/.test(s)) {
       const u = new URL(s, location.origin || 'https://auction-bid-app.onrender.com');
-      if (u.searchParams.get('room')) s = u.searchParams.get('room');
+      // v159: new invites carry the secret after # (never sent to any server); old ?room= links still work.
+      const h = new URLSearchParams(String(u.hash || '').replace(/^#/, ''));
+      if (h.get('join')) s = h.get('join');
+      else if (u.searchParams.get('room')) s = u.searchParams.get('room');
     }
   } catch { /* ignore */ }
   return s.replace(/\s+/g, '');
@@ -1511,6 +1514,39 @@ async function joinSyncRoom(code, opts) {
   }
 }
 
+/* v159: leaving and removing a phone ask first, in the same large-text dialog as 清除資料. */
+function askLeaveSyncRoom() {
+  if (typeof render !== 'function') { leaveSyncRoom(); return; }
+  const label = state.syncLabel ? '「' + state.syncLabel + '」' : '這個房間';
+  modal = {
+    type: 'confirm',
+    big: true,
+    danger: true,
+    title: '離開同步房間？',
+    body: '這支手機會離開' + label + '，之後不再和其他手機同步。手機上的抄號會留著。要再回來，需要新的邀請，並等建立者按「允許」。',
+    cancel: '不要離開',
+    ok: '離開房間',
+    onOk: () => { modal = null; leaveSyncRoom(); }
+  };
+  render();
+}
+function askKickDevice(targetDeviceId) {
+  if (typeof render !== 'function') { kickDevice(targetDeviceId); return; }
+  const d = (state.syncDevices || []).find((x) => x.deviceId === targetDeviceId);
+  const nm = d && normalizeSyncName(d.name) ? '「' + normalizeSyncName(d.name) + '」' : '這支手機';
+  modal = {
+    type: 'confirm',
+    big: true,
+    danger: true,
+    title: '移除' + nm + '？',
+    body: nm + '會被移出房間，不能再同步。房間的邀請會自動換新，其他手機會自動收到，不用重新加入。',
+    cancel: '不要移除',
+    ok: '移除',
+    onOk: () => { modal = null; kickDevice(targetDeviceId); }
+  };
+  render();
+}
+
 function leaveSyncRoom() {
   const code = state.syncRoom;
   const label = state.syncLabel;
@@ -1535,10 +1571,19 @@ function leaveSyncRoom() {
   render();
 }
 
+/* v159: the invite (QR, code, link) is shown only when asked for, and folds away again when the
+   App goes to the background or 設定 is closed. */
+let syncInviteShown = false;
+function hideSyncInvite() {
+  if (!syncInviteShown) return;
+  syncInviteShown = false;
+  if (typeof render === 'function') render();
+}
+
 function roomShareUrl() {
   if (!state || !state.syncRoom || isLegacyRoom(state.syncRoom)) return '';
   const base = (location.origin || 'https://auction-bid-app.onrender.com') + (location.pathname || '/');
-  return base.replace(/\/?$/, '/') + '?room=' + encodeURIComponent(state.syncRoom);
+  return base.replace(/\/?$/, '/') + '#join=' + encodeURIComponent(state.syncRoom);
 }
 
 function copyRoomLink() {
@@ -1871,7 +1916,7 @@ function renderSyncSettings() {
   }).join('');
   return `<div class="setting-block" id="sync-settings">
     <h2>團隊同步</h2>
-    <p class="empty-hint" style="text-align:left;padding:0 0 8px;line-height:1.45">房間裡每支手機抄的號、標到和備註，大家都看得到、都能改。離線先記在手機，連上再同步。承銷人代號只留在自己手機；第三支起要先經你允許。</p>
+    <p class="empty-hint" style="text-align:left;padding:0 0 8px;line-height:1.45">房間裡每支手機抄的號、標到和備註，大家都看得到、都能改。離線先記在手機，連上再同步。承銷人代號只留在自己手機；每支新手機都要先經建立者按「允許」。</p>
     <label class="sync-name-label" for="sync-settings-name">我的名稱</label>
     <div class="sync-name-row">
       <input id="sync-settings-name" class="sync-name-input" maxlength="20" autocomplete="name" value="${escapeHtml(currentSyncName())}" data-act="sync-name-input" placeholder="例如：小美" />
@@ -1880,16 +1925,18 @@ function renderSyncSettings() {
     <div class="sync-code-box">
       <div class="sync-code-label">房間</div>
       <div class="sync-code">${escapeHtml(state.syncLabel || '')}</div>
-      <div class="sync-qr" id="sync-qr" aria-label="邀請 QR 碼"></div>
+      ${syncInviteShown ? '<div class="sync-qr" id="sync-qr" aria-label="邀請 QR 碼"></div>' : ''}
       <div class="sync-pill ${currentStatus()}" id="sync-detail-status" style="position:static;margin:8px auto 0">${escapeHtml(syncDetailLabel())}</div>
     </div>
-    <p class="empty-hint" style="text-align:left;padding:10px 0 0;line-height:1.45">另一支手機掃描上面的 QR 碼，或打開邀請連結即可加入。請妥善保管邀請，知道連結的人才能申請加入。</p>
+    ${syncInviteShown ? `<p class="empty-hint" style="text-align:left;padding:10px 0 0;line-height:1.45">另一支手機掃描上面的 QR 碼，或打開邀請連結，就會送出加入申請，要等建立者按「允許」。邀請不要給旁人看或拍到。</p>
     <div class="row-2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
       <button type="button" class="btn primary" data-act="sync-copy-link">複製邀請連結</button>
       <button type="button" class="btn" data-act="sync-copy-code">複製邀請碼</button>
     </div>
     <p class="sync-secret">${escapeHtml(state.syncRoom)}</p>
     <p class="empty-hint" style="text-align:left;padding:4px 0 0;line-height:1.45;word-break:break-all">${escapeHtml(roomShareUrl())}</p>
+    <button type="button" class="btn" style="width:100%;margin-top:10px" data-act="sync-invite-hide">收起邀請</button>` : `<button type="button" class="btn primary sync-invite-show" style="width:100%;margin-top:12px" data-act="sync-invite-show">顯示邀請（QR 碼與連結）</button>
+    <p class="empty-hint" style="text-align:left;padding:6px 0 0;line-height:1.45">要讓新手機加入時才打開，用完會自動收起。</p>`}
     <h3 class="sync-sub">已加入的手機</h3>
     <div class="sync-devices">${devices || '<div class="sync-device">這支手機 · 建立者</div>'}</div>
     ${renderSyncDiag()}
@@ -1993,6 +2040,22 @@ function lotHasRemoteFlash(id) {
   return !!(remoteFlash[id] && remoteFlash[id] > Date.now());
 }
 
+/* v159: read an invite from #join= (new links) or ?room= (old links), then take it out of the
+   address bar (history, screenshots, shared tabs). */
+function takeInviteFromUrl() {
+  const params = new URLSearchParams(location.search || '');
+  const hashParams = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+  const q = normalizeInvite(hashParams.get('join') || params.get('room') || '');
+  if (hashParams.get('join') || params.get('room')) {
+    try {
+      params.delete('room');
+      const rest = params.toString();
+      history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : ''));
+    } catch { /* ignore */ }
+  }
+  return q;
+}
+
 function initSync() {
   if (!state) return;
   const before = state.peerId + '|' + (state.syncDeviceId || '');
@@ -2029,11 +2092,19 @@ function initSync() {
   window.addEventListener('pageshow', () => { if (state.syncRoom) onSyncResume(); });
   window.addEventListener('focus', () => { if (state.syncRoom && !document.hidden) onSyncResume(); });
   window.addEventListener('pagehide', () => { if (!syncHiddenAt) syncHiddenAt = Date.now(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hideSyncInvite(); });
   // v136: Page Lifecycle (Chrome/Android freezes background tabs and PWAs).
   document.addEventListener('freeze', () => { if (!syncHiddenAt) syncHiddenAt = Date.now(); });
   document.addEventListener('resume', () => { if (state.syncRoom) onSyncResume(); });
-  const params = new URLSearchParams(location.search || '');
-  const q = normalizeInvite(params.get('room') || '');
+  const q = takeInviteFromUrl();
+  // v159: a link opened while the App is already open only changes the # part (no reload).
+  window.addEventListener('hashchange', () => {
+    const again = takeInviteFromUrl();
+    if (isSyncSecret(again) && again !== state.syncRoom && (!state.syncRoom || isLegacyRoom(state.syncRoom))) {
+      pendingJoinCode = again;
+      openSyncNamePrompt({ reason: 'join', code: again });
+    }
+  });
   if (isLegacyRoom(q)) {
     lastSyncError = '舊的 6 位數房號已無法加入，請請對方更新邀請。';
     if (isSyncSecret(state.syncRoom)) connectSync();
@@ -2113,12 +2184,14 @@ function handleSyncAction(act, v, ev) {
     return true;
   }
   if (act === 'sync-retry') { retrySyncNow(); return true; }
-  if (act === 'sync-leave') { leaveSyncRoom(); return true; }
+  if (act === 'sync-leave') { askLeaveSyncRoom(); return true; }
+  if (act === 'sync-invite-show') { syncInviteShown = true; if (typeof render === 'function') render(); return true; }
+  if (act === 'sync-invite-hide') { hideSyncInvite(); return true; }
   if (act === 'sync-copy-code') { copyRoomCode(); return true; }
   if (act === 'sync-copy-link') { copyRoomLink(); return true; }
   if (act === 'sync-approve') { approveJoin(v, true); return true; }
   if (act === 'sync-reject') { approveJoin(v, false); return true; }
-  if (act === 'sync-kick') { kickDevice(v); return true; }
+  if (act === 'sync-kick') { askKickDevice(v); return true; }
   return false;
 }
 

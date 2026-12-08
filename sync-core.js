@@ -8,14 +8,43 @@
   const LOT_FIELDS = ['number', 'day', 'half', 'machineId', 'item', 'size', 'note', 'status', 'priority', 'secondMarket', 'createdAt', 'qty', 'subCode', 'rangeOk'];
   const PLAN_FIELDS = ['text', 'forDay', 'done', 'doneOn', 'createdOn', 'qty', 'doneBy', 'lockCount', 'purpose'];
 
+  /* v159: record ids / kv keys are only letters, digits, _ and - (the app makes ids like
+     "mq3k2x9ab12cd"). Names that live on Object.prototype (constructor, toString, __proto__ …)
+     made `snap.lots[id]` return a function, and cloning it threw and stopped the whole server.
+     The maps themselves have no prototype, so even a missed name cannot reach Object.prototype. */
+  const MAP_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+  const PROTO_NAMES = new Set(['__proto__', 'prototype'].concat(Object.getOwnPropertyNames(Object.prototype)));
+  function isMapKey(k) {
+    return typeof k === 'string' && MAP_KEY_RE.test(k) && !PROTO_NAMES.has(k);
+  }
+  function nullMap(src) {
+    const out = Object.create(null);
+    if (!src || typeof src !== 'object') return out;
+    for (const k of Object.keys(src)) {
+      if (PROTO_NAMES.has(k)) continue;
+      Object.defineProperty(out, k, { value: src[k], enumerable: true, writable: true, configurable: true });
+    }
+    return out;
+  }
+  // Existing rooms (stored or sent by a phone) are moved onto prototype-less maps when loaded.
+  function normalizeSnapshotMaps(snap) {
+    if (!snap || typeof snap !== 'object') return snap;
+    snap.lots = nullMap(snap.lots);
+    snap.planItems = nullMap(snap.planItems);
+    snap.kv = nullMap(snap.kv);
+    const t = snap.tombstones && typeof snap.tombstones === 'object' ? snap.tombstones : {};
+    snap.tombstones = { lots: nullMap(t.lots), plan: nullMap(t.plan) };
+    return snap;
+  }
+
   function emptySnapshot() {
-    return {
+    return normalizeSnapshotMaps({
       lots: {},
       planItems: {},
       tombstones: { lots: {}, plan: {} },
       kv: {},
       rev: 0
-    };
+    });
   }
 
   function tsOf(obj, field) {
@@ -28,7 +57,12 @@
     return Number(obj.updatedAt) || 0;
   }
 
+  function isPlainRecord(v) {
+    return !!v && typeof v === 'object' && !Array.isArray(v);
+  }
+
   function mergeRecord(local, remote, fields) {
+    if (local && !isPlainRecord(local)) local = null; // v159: never clone an inherited function
     if (!remote) return local || null;
     if (!local) return clone(remote);
     const out = clone(local);
@@ -204,6 +238,7 @@
     if (op.kind === 'lot-upsert') {
       const lot = op.payload;
       if (!lot || !lot.id) return { applied: false, flash: null };
+      if (!isMapKey(String(lot.id))) return { applied: false, flash: null }; // v159
       const tomb = Number(snap.tombstones.lots[lot.id]) || 0;
       if (tomb && tomb >= ts && tomb >= (Number(lot.updatedAt) || 0)) return { applied: false, flash: null };
       const prev = snap.lots[lot.id];
@@ -216,6 +251,7 @@
     if (op.kind === 'lot-delete') {
       const id = op.id || (op.payload && op.payload.id);
       if (!id) return { applied: false, flash: null };
+      if (!isMapKey(String(id))) return { applied: false, flash: null }; // v159
       const prev = snap.lots[id];
       const prevTs = prev ? (Number(prev.updatedAt) || 0) : 0;
       const tomb = Number(snap.tombstones.lots[id]) || 0;
@@ -229,6 +265,7 @@
     if (op.kind === 'plan-upsert') {
       const item = op.payload;
       if (!item || !item.id) return { applied: false, flash: null };
+      if (!isMapKey(String(item.id))) return { applied: false, flash: null }; // v159
       const tomb = Number(snap.tombstones.plan[item.id]) || 0;
       if (tomb && tomb >= ts && tomb >= (Number(item.updatedAt) || 0)) return { applied: false, flash: null };
       const prev = snap.planItems[item.id];
@@ -241,6 +278,7 @@
     if (op.kind === 'plan-delete') {
       const id = op.id || (op.payload && op.payload.id);
       if (!id) return { applied: false, flash: null };
+      if (!isMapKey(String(id))) return { applied: false, flash: null }; // v159
       const prev = snap.planItems[id];
       const prevTs = prev ? (Number(prev.updatedAt) || 0) : 0;
       const tomb = Number(snap.tombstones.plan[id]) || 0;
@@ -254,6 +292,7 @@
     if (op.kind === 'kv') {
       const key = op.key;
       if (!key) return { applied: false, flash: null };
+      if (!isMapKey(String(key))) return { applied: false, flash: null }; // v159
       const cur = snap.kv[key];
       const curTs = cur ? Number(cur.ts) || 0 : 0;
       if (ts > curTs) {
@@ -299,7 +338,7 @@
   }
 
   function lotsToMap(list) {
-    const map = {};
+    const map = Object.create(null);
     for (const l of list || []) {
       if (l && l.id) map[l.id] = l;
     }
@@ -316,7 +355,7 @@
   }
 
   function plansToMap(list) {
-    const map = {};
+    const map = Object.create(null);
     for (const p of list || []) {
       if (p && p.id) map[p.id] = p;
     }
@@ -547,6 +586,9 @@
   return {
     LOT_FIELDS,
     PLAN_FIELDS,
+    isMapKey,
+    nullMap,
+    normalizeSnapshotMaps,
     emptySnapshot,
     mergeRecord,
     applyOp,

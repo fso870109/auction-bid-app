@@ -4,6 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="theme-color" content="#090909" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://auction-bid-sync.onrender.com wss://auction-bid-sync.onrender.com http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
+<meta name="referrer" content="no-referrer" />
 <meta name="color-scheme" content="dark" />
 <title>隱私權政策｜拍賣標貨助手</title>
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
@@ -35,14 +37,15 @@
 </ul>
 <p>這些資料不會自動上傳。清除 App 資料或解除安裝 App 就會刪除。</p>
 
-<h2>2. 兩人同步（選用）</h2>
+<h2>2. 同步房間（選用）</h2>
 <p>只有在你自己到「設定」建立或加入同步房間時，才會使用同步功能。開啟後：</p>
 <ul>
-  <li>抄號、標到／流標、優先、備註、台別與進度，會透過加密連線（HTTPS／WSS）傳到我們架設在 Render 上的同步伺服器（auction-bid-sync.onrender.com），再轉給同一房間的另一支手機。</li>
+  <li>抄號、標到／流標、優先、備註、台別與進度，會透過加密連線（HTTPS／WSS）傳到我們架設在 Render 上的同步伺服器（auction-bid-sync.onrender.com），再轉給同一個房間的其他手機。</li>
   <li>舉牌用的承銷人代號、顏色和振動設定<strong>不會</strong>同步，也不會上傳。</li>
-  <li>伺服器只會記下房間代碼、App 自動產生的隨機裝置代號，以及上面那些同步資料。不會記你的姓名、電話、電子郵件或位置。</li>
+  <li>伺服器會記下房間代碼、App 自動產生的隨機裝置代號、每支手機在「我的名稱」填的名稱（同一個房間的手機看得到），以及上面那些同步資料。不會記你的電話、電子郵件或位置。</li>
   <li>為了防止有人亂猜房間代碼，伺服器會暫時用連線 IP 位址計算加入失敗次數。這些紀錄只放在伺服器記憶體裡，不會長期保存。</li>
   <li>房間資料在最後一次更新後最多保留 30 天，之後會自動刪除。你也可以隨時在設定裡離開房間。</li>
+  <li>邀請連結新的格式把房間密鑰放在網址的 # 後面（#join=…），這一段不會送到伺服器，也不會出現在伺服器的連線紀錄。舊的邀請連結把密鑰放在 ?room=…，打開時可能被記在主機的連線紀錄裡。加入後 App 會把網址上的邀請清掉。設定裡的 QR 碼和邀請連結平常是收起來的。</li>
 </ul>
 
 <h2>3. 全市場共用拍賣進度（預設開啟，可關閉）</h2>
@@ -59,7 +62,7 @@
 <ul>
   <li>不需要帳號，不收集姓名、電話、電子郵件、通訊錄、照片或定位。</li>
   <li>沒有廣告，也沒有第三方分析或追蹤工具。</li>
-  <li>不販售資料，也不把資料分享給其他人。唯一的例外是你自己加入同一房間的另一支手機。</li>
+  <li>不販售資料，也不把資料分享給其他人。唯一的例外是你自己加入同一個房間的其他手機。</li>
 </ul>
 
 <h2>5. 手機功能的使用</h2>

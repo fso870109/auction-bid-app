@@ -1,0 +1,31 @@
+import sys; sys.path.insert(0,'/workspace/auction-bid-app-notes'); from h import *
+OUT='/workspace/auction-bid-app/'
+with sync_playwright() as p:
+    b=browser(p)
+    for w,fs in ((360,1.0),(320,1.3)):
+        tag=f"{w}-font{int(fs*100)}"
+        pg=open_page(b,w,fs,base_state())
+        pg.evaluate("()=>{state.currentHalf='afternoon'; state.lots=[]; dismissActionToast(); render();}"); pg.wait_for_timeout(300)
+        pg.screenshot(path=OUT+f'screenshot-v126-note-noregion-{tag}.png')
+        pg.click('.note-head .num'); pg.wait_for_timeout(300)
+        pg.screenshot(path=OUT+f'screenshot-v127-region-sheet-{tag}.png')
+        pg.click('.zone-choice[data-v="2"]'); pg.wait_for_timeout(200); pg.evaluate("()=>dismissActionToast()"); pg.wait_for_timeout(200)
+        pg.screenshot(path=OUT+f'screenshot-v126-region-chosen-{tag}.png')
+        pg.click('.note-screen .keypad .key[data-v="7"]'); pg.wait_for_timeout(250)
+        pg.screenshot(path=OUT+f'screenshot-v126-region-typed7-{tag}.png')
+        pg.click('.note-screen .key-ok'); pg.wait_for_timeout(350)
+        pg.screenshot(path=OUT+f'screenshot-v126-region-saved-{tag}.png')
+        print(tag, pg.evaluate("()=>state.lots.map(l=>[l.number,l.machineId])"))
+        lid=pg.evaluate("()=>{const l=state.lots[0]; l.status='won'; saveState(); return l.id;}")
+        pg.evaluate(f"()=>{{dismissActionToast(); openSubCodeEditor('{lid}');}}"); pg.wait_for_timeout(250)
+        pg.screenshot(path=OUT+f'screenshot-v126-subcode-sheet-{tag}.png')
+        pg.click('.subcode-sheet .sc-letters-key'); pg.wait_for_timeout(200)
+        pg.screenshot(path=OUT+f'screenshot-v126-subcode-letters-{tag}.png')
+        pg.click('.subcode-sheet .sc-letter[data-v="A"]'); pg.wait_for_timeout(150)
+        pg.click('.subcode-sheet .key[data-v="1"]'); pg.wait_for_timeout(150)
+        pg.screenshot(path=OUT+f'screenshot-v126-subcode-typedA1-{tag}.png')
+        pg.click('.subcode-sheet .key[data-v="2"]'); pg.wait_for_timeout(300)
+        pg.evaluate("()=>{dismissActionToast(); state.tab='live'; render();}"); pg.wait_for_timeout(500)
+        pg.screenshot(path=OUT+f'screenshot-v126-subcode-saved-live-{tag}.png')
+        print(tag, pg.evaluate("()=>state.lots.map(l=>l.subCode)"))
+        pg.context.close()

@@ -1,7 +1,8 @@
 'use strict';
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
-const APP_VERSION = 'v158';
+const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
+const APP_VERSION = 'v159';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4413,8 +4414,42 @@ function loadState() {
     }
     return merged;
   } catch {
+    // v159: keep the original text so the next save (defaults) does not destroy it.
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw && !localStorage.getItem(UNREADABLE_KEY)) localStorage.setItem(UNREADABLE_KEY, raw);
+    } catch { /* storage full: nothing more we can do */ }
     return base;
   }
+}
+
+/* v159: ask the browser not to clear this App's saved data when the phone runs low on space
+   (installed / home-screen apps are normally granted this). */
+function requestPersistentStorage() {
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persisted().then((already) => { if (!already) return navigator.storage.persist(); }).catch(() => {});
+    }
+  } catch { /* ignore */ }
+}
+
+/* v159: saved data that could not be read at start is kept aside (UNREADABLE_KEY) so the next
+   save does not destroy it. A later App version may be able to read it. No export (Frank: no backup files). */
+function unreadableCopy() {
+  try { return localStorage.getItem(UNREADABLE_KEY) || ''; } catch { return ''; }
+}
+function askDropUnreadable() {
+  modal = {
+    type: 'confirm',
+    big: true,
+    danger: true,
+    title: '刪掉保留的舊資料？',
+    body: '另外保留的那一份舊資料會刪掉，不能復原。現在手機上的資料不受影響。',
+    cancel: '不要刪',
+    ok: '刪掉',
+    onOk: () => { modal = null; try { localStorage.removeItem(UNREADABLE_KEY); } catch { /* ignore */ } render(); }
+  };
+  render();
 }
 
 /* v109: serialising the whole state (hundreds of lots) and writing it to
@@ -10155,6 +10190,7 @@ function render() {
       });
     }
     if (paddleOpen) requestAnimationFrame(fitPaddleDigits);
+    if (typeof hideSyncInvite === 'function' && typeof showSettings !== 'undefined' && !showSettings) syncInviteShown = false; // v159
     if (typeof paintSyncQr === 'function') requestAnimationFrame(paintSyncQr);
     requestAnimationFrame(fitItemBtnLabels);
     requestAnimationFrame(fitKeypadSheet);
@@ -10910,6 +10946,10 @@ function renderSettings() {
       <h2>換手機或手機不見</h2>
       <p class="empty-hint" style="text-align:left;padding:0 0 10px;line-height:1.5">把這支手機上的抄號、計畫、設定和同步房間登入全部刪掉。</p>
       <button type="button" class="btn danger wipe-phone-btn" style="width:100%" data-act="wipe-phone">清除這支手機全部資料</button>
+      ${unreadableCopy() ? `<div class="unreadable-box">
+        <p class="empty-hint" style="text-align:left;padding:10px 0 8px;line-height:1.5">這支手機之前存的資料有一份讀不出來，已經另外保留，不會被蓋掉。</p>
+        <button type="button" class="btn" style="width:100%" data-act="drop-unreadable">刪掉保留的舊資料</button>
+      </div>` : ''}
     </div>
     <p class="empty-hint app-version">版本 ${escapeHtml(APP_VERSION)}</p>
   `;
@@ -10948,6 +10988,7 @@ function renderSetup() {
     <div class="setup">
       <img class="setup-logo" src="icons/icon-192.png" alt="" width="96" height="96" />
       <h1>拍賣標貨助手</h1>
+      ${unreadableCopy() ? '<p class="empty-hint unreadable-box" style="text-align:left;line-height:1.5">這支手機之前存的資料有一份讀不出來，已經另外保留，不會被蓋掉。</p>' : ''}
       <p class="lead">請輸入我的承銷人代號（四位數）。只存在這支手機，舉牌時會用最大的字顯示給拍賣員看。</p>
       <div class="lot-display">
         <div class="num${code ? '' : ' empty'}">${code ? escapeHtml(code) : '----'}</div>
@@ -12192,6 +12233,9 @@ function onClick(e) {
       break;
     case 'new-day':
       startNewDay(false);
+      break;
+    case 'drop-unreadable':
+      askDropUnreadable();
       break;
     case 'wipe-phone':
       askWipePhone();
@@ -13549,6 +13593,7 @@ function init() {
     setAuctionNow(window.__pendingAuctionNow);
   }
   state = loadState();
+  requestPersistentStorage();
   if (typeof captureSyncBaseline === 'function') captureSyncBaseline();
   if (state.keepAwake == null) state.keepAwake = true;
   ensureItemUseLog(state);

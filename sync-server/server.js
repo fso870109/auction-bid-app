@@ -4,7 +4,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const path = require('path');
-const { applyOps, emptySnapshot, snapshotToOps } = require(path.join(__dirname, '..', 'sync-core.js'));
+const { applyOps, emptySnapshot, snapshotToOps, normalizeSnapshotMaps, isMapKey } = require(path.join(__dirname, '..', 'sync-core.js'));
 
 const PORT = Number(process.env.PORT) || 8787;
 const REDIS_URL = process.env.REDIS_URL || process.env.KEY_VALUE_URL || '';
@@ -54,7 +54,7 @@ if (!process.env.SYNC_SECRET) {
   console.log('SYNC_SECRET not set; using a process-local key (restore tickets will not survive restarts)');
 }
 
-const SERVER_VERSION = 'v158';
+const SERVER_VERSION = 'v159';
 const OUTAGE_FROM = Date.parse('2026-12-03T16:55:00Z'); // 12/4 00:55 Taipei: free Key Value restarted (rooms wiped)
 const OUTAGE_TO = Date.parse('2026-12-03T19:03:00Z');   // 12/4 03:03 Taipei: v145 server live
 const rooms = new Map();
@@ -572,14 +572,14 @@ async function loadRoomFromStore(code) {
           // v146: rooms recreated by the old owner-only restore during the 12/4 01:00–03:03
           // (Taipei) outage were not marked; treat them as rebuilt so the other phones get back in.
           if (!room.rebuiltAt && room.createdAt >= OUTAGE_FROM && room.createdAt <= OUTAGE_TO) room.rebuiltAt = room.createdAt;
-          room.snap = data.snap;
+          room.snap = normalizeSnapshotMaps(data.snap); // v159
           clampSnapshot(room.snap);
           room.bytes = raw.length;
         } else if (data && data.lots) {
           // Legacy snapshot-only record (old 6-digit rooms)
           room = emptyRoom(code, data.label || '舊房', '');
           room.legacy = true;
-          room.snap = data;
+          room.snap = normalizeSnapshotMaps(data); // v159
         } else {
           return null;
         }
@@ -637,6 +637,7 @@ async function persistRoom(code) {
 function adoptSnapshot(raw) {
   const base = emptySnapshot();
   if (!raw || typeof raw !== 'object') return base;
+  normalizeSnapshotMaps(raw); // v159: prototype-less maps, prototype-name keys dropped
   if (raw.lots && typeof raw.lots === 'object') base.lots = raw.lots;
   if (raw.planItems && typeof raw.planItems === 'object') base.planItems = raw.planItems;
   if (raw.kv && typeof raw.kv === 'object') base.kv = raw.kv;
@@ -831,14 +832,39 @@ function validOps(ops) {
 // v112: keep the good ops of a batch instead of throwing the whole batch away.
 function goodOps(ops) {
   if (!Array.isArray(ops)) return [];
-  return ops.slice(0, 2000).filter((op) => op && typeof op === 'object' && OP_KINDS.has(op.kind));
+  return ops.slice(0, 2000).filter((op) => op && typeof op === 'object' && OP_KINDS.has(op.kind) && opKeyOk(op));
+}
+// v159: ids / kv keys must be plain names (see isMapKey in sync-core.js); bad ones are not applied
+// and not passed on to the other phones.
+/* v159: one room holds at most MAX_ROOM_SOCKETS sync connections (12 phones, with room for
+   reconnects that leave an old socket behind). Over that, the oldest connection of the same
+   phone goes first (usually a stale one), then the oldest connection in the room. */
+const MAX_ROOM_SOCKETS = localKnob('MAX_ROOM_SOCKETS', 36);
+function limitRoomSockets(room, incoming) {
+  const open = [...room.clients].filter((c) => c !== incoming && c.readyState === 1);
+  if (open.length < MAX_ROOM_SOCKETS) return;
+  open.sort((a, b) => ((b.deviceId === incoming.deviceId) - (a.deviceId === incoming.deviceId)) || ((a.joinedSockAt || 0) - (b.joinedSockAt || 0)));
+  let n = open.length;
+  for (const c of open) {
+    if (n < MAX_ROOM_SOCKETS) break;
+    room.clients.delete(c);
+    try { c.close(4000, 'too many connections'); } catch { /* ignore */ }
+    n--;
+  }
+  console.log('[sockets] room=' + roomTag(room.secret) + ' closed ' + (open.length - n) + ' old connection(s)');
+}
+
+function opKeyOk(op) {
+  if (op.kind === 'kv') return isMapKey(op.key == null ? '' : String(op.key));
+  const id = op.id || (op.payload && typeof op.payload === 'object' && op.payload.id);
+  return isMapKey(id == null ? '' : String(id));
 }
 
 function mergeIncoming(room, body) {
   if (!body) return [];
   const ops = [];
   if (Array.isArray(body.ops)) ops.push(...goodOps(body.ops));
-  if (body.snapshot && typeof body.snapshot === 'object') ops.push(...snapshotToOps(body.snapshot));
+  if (body.snapshot && typeof body.snapshot === 'object') ops.push(...snapshotToOps(body.snapshot).filter(opKeyOk)); // v159
   if (!ops.length) return [];
   clampOps(ops);
   const g = sizeGuard(room, ops);
@@ -1301,7 +1327,25 @@ wss.on('connection', (ws, req) => {
   ws.ua = uaTag(req.headers['user-agent']);
   ws.gpDay = '';
 
-  ws.on('message', async (buf) => {
+  // v159: handleWsMessage is async; catch here so one bad message closes only its own connection.
+  ws.on('message', (buf) => handleWsMessage(ws, ip, buf).catch((err) => {
+    console.error('[ws] message failed', err && err.message);
+    try { ws.close(1011, 'error'); } catch { /* ignore */ }
+  }));
+  ws.on('error', () => { try { ws.terminate(); } catch { /* ignore */ } });
+
+  ws.on('pong', () => { ws.isAlive = true; });
+  ws.on('close', () => {
+    gpClients.delete(ws);
+    if (ws.roomCode && rooms.has(ws.roomCode)) {
+      const r = rooms.get(ws.roomCode);
+      r.clients.delete(ws);
+      if (ws.authed) broadcast(r, null, { type: 'devices', devices: publicDevices(r, ''), pending: publicPending(r) });
+    }
+  });
+});
+
+async function handleWsMessage(ws, ip, buf) {
     if (buf && buf.length > WS_MSG_LIMIT) { try { ws.close(1009, 'too large'); } catch { /* ignore */ } return; }
     let msg;
     try { msg = JSON.parse(String(buf)); } catch { return; }
@@ -1375,6 +1419,8 @@ wss.on('connection', (ws, req) => {
       ws.roomCode = room.secret;
       ws.deviceId = deviceId;
       ws.token = msg.token;
+      ws.joinedSockAt = Date.now();
+      limitRoomSockets(room, ws);
       room.clients.add(ws);
       rec.lastSeen = Date.now();
       if (typeof msg.appVersion === 'string') rec.appVersion = msg.appVersion.slice(0, 16);
@@ -1448,18 +1494,7 @@ wss.on('connection', (ws, req) => {
     } else if (msg.type === 'ping') {
       send(ws, { type: 'pong' });
     }
-  });
-
-  ws.on('pong', () => { ws.isAlive = true; });
-  ws.on('close', () => {
-    gpClients.delete(ws);
-    if (ws.roomCode && rooms.has(ws.roomCode)) {
-      const r = rooms.get(ws.roomCode);
-      r.clients.delete(ws);
-      if (ws.authed) broadcast(r, null, { type: 'devices', devices: publicDevices(r, ''), pending: publicPending(r) });
-    }
-  });
-});
+}
 
 const beat = setInterval(() => {
   for (const ws of wss.clients) {
