@@ -20,3 +20,12 @@
 - `test_v160_server.js` — server keeps `rs` only with a valid rate (own server on 8857).
 - The 現在 hold changed in v160: holding the number opens 速度; holding the lower 起 line / button edge, or a waiting 台,
   still opens 起點 (v133/v143 hold tests cover that).
+
+## v161 (long-press ＋ / − under 現在 = speed)
+- `test_v161_speed.py` — v160 automatic-speed checks (section A) plus: short tap ＋/− still 進度 ±1, long-press ＋ = +0.5 /
+  − = −0.5 (手動), the long-press does not bump 進度, the big speed strip (text, 手動/自動 pill, 回到自動, auto-hide ~3 s),
+  long-press 現在 → 起點 again, layout identical to v160, iOS callout/selection CSS and events. Viewports: Android 412,
+  Android 320 @ 130 %, iPhone 390 emulated in Chromium. Screenshots: `/workspace/auction-bid-app-notes/v161-shots/`.
+- `test_v161_pointer.py` — same long-press through pointer (mouse) events and keyboard Enter.
+- Note: in the emulated-touch tests, closing a keypad by resetting `modal=null` in JS can leave Chromium hit-testing stuck on
+  <html>; the tests close keypads by tapping the dark area instead.

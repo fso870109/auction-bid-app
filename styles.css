@@ -7609,3 +7609,81 @@ html.is-dragging .item-pick {
   .speed-btn { min-height: 68px; }
   .speed-fine-btn { min-height: 52px; }
 }
+
+/* v161: ＋/− under 現在: no iOS callout / text selection on long-press (no size change) */
+.live-cur-row .cur-step,
+.live-cur-row .cur-step * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* v161: big speed strip after long-press ＋/− (overlay on <body>, nothing else moves) */
+.speed-strip {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  z-index: 10060;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 84px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 16px;
+  background: #ffe500;
+  color: #111;
+  border: 3px solid #111;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  box-sizing: border-box;
+}
+.speed-strip.hidden { display: none; }
+.speed-strip-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.speed-strip-name { font-size: 22px; font-weight: 900; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.speed-strip-val { font-size: 26px; font-weight: 900; line-height: 1.15; white-space: nowrap; }
+.speed-strip-val b { font-size: 40px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.speed-strip-sub { font-size: 20px; font-weight: 800; line-height: 1.2; }
+.speed-strip-mode {
+  display: inline-block; font-style: normal; font-size: 20px; font-weight: 900; line-height: 1.2;
+  padding: 1px 10px; border-radius: 999px; vertical-align: middle; margin-left: 4px;
+}
+.speed-strip-mode.auto { background: #1f3a5c; color: #cfe6ff; }
+.speed-strip-mode.manual { background: #111; color: #ffe500; }
+.speed-strip-auto {
+  flex: 0 0 auto;
+  min-width: 112px;
+  min-height: 64px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: #111;
+  color: #ffe500;
+  border: 0;
+  font-size: 24px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.speed-strip-auto[disabled] { opacity: 0.35; }
+@media (max-width: 360px) {
+  .speed-strip-name { font-size: 20px; }
+  .speed-strip-val { font-size: 22px; }
+  .speed-strip-val b { font-size: 34px; }
+  .speed-strip-auto { min-width: 96px; font-size: 21px; }
+}
+/* v161: narrow phones / large system font: smaller strip text so 「速度」 and 「號／分」 stay whole */
+@media (max-width: 300px) {
+  .speed-strip { gap: 6px; padding: 6px 6px 6px 10px; }
+  .speed-strip-name { font-size: 17px; }
+  .speed-strip-val { font-size: 18px; }
+  .speed-strip-val b { font-size: 30px; }
+  .speed-strip-mode { font-size: 16px; padding: 1px 7px; }
+  .speed-strip-auto { min-width: 84px; font-size: 20px; padding: 0 8px; }
+}
+.speed-strip-name .speed-strip-mode { margin-left: 6px; }
+.speed-strip-moderow { display: none; }
+@media (max-width: 300px) {
+  /* very narrow: the 手動/自動 pill gets its own line under the speed, and the name may use two lines */
+  .speed-strip-moderow { display: block; line-height: 1; margin-top: 2px; }
+  .speed-strip-moderow .speed-strip-mode { margin-left: 0; }
+  .speed-strip-name .speed-strip-mode { display: none; }
+  .speed-strip-name { white-space: normal; }
+}
+@media (min-width: 301px) { .speed-strip-moderow { display: none; } }

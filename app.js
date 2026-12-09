@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v160';
+const APP_VERSION = 'v161';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -1173,6 +1173,8 @@ let orientationLocked = false;
 let ignoreItemClick = false;
 let ignoreRecentClick = false;
 let ignoreHoldClick = false;
+let ignoreBumpClick = false; // v161
+let speedStepHeldAt = 0;
 let showDaySummary = false;
 let longPressTimer = null;
 let showSettings = false;
@@ -5319,6 +5321,81 @@ function nudgeMachineRate(machineId, half, delta) {
   }
   return applyMachineRate(machineId, half, next, 'm');
 }
+/* ---------- v161: long-press ＋ / − under 現在 = 快一點 / 慢一點 (±0.5 號/分) ----------
+   A big strip (separate fixed element on <body>, outside #app) shows 「大宗 速度 4.5 號/分 手動」
+   with a big 「回到自動」 button and hides itself after 3 s. No existing element moves. */
+const SPEED_STRIP_MS = 3000;
+let speedStrip = null; // { mid, half }
+let speedStripTimer = null;
+function speedStepHold(machineId, delta) {
+  const half = state.currentHalf;
+  const a = getAnchor(machineId, half);
+  if (!a || a.cleared || a.number == null) {
+    showSpeedStrip(machineId, half, '這台還沒開始，先輸入「現在」', true);
+    return;
+  }
+  nudgeMachineRate(machineId, half, delta);
+  buzz(12);
+  showSpeedStrip(machineId, half);
+}
+function speedStripEl() {
+  let el = document.getElementById('speed-strip');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'speed-strip';
+    el.className = 'speed-strip hidden';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function showSpeedStrip(machineId, half, msg, plain) {
+  const el = speedStripEl();
+  speedStrip = { mid: machineId, half };
+  if (plain) {
+    el.innerHTML = `<div class="speed-strip-txt"><span class="speed-strip-name">${escapeHtml(columnTitleOf(machineId, half))}</span><span class="speed-strip-sub">${escapeHtml(msg)}</span></div>`;
+  } else {
+    const info = machineRateInfo(machineId, half);
+    const manual = info.src === 'manual';
+    el.innerHTML = `<div class="speed-strip-txt">
+        <span class="speed-strip-name">${escapeHtml(columnTitleOf(machineId, half))}　速度 <i class="speed-strip-mode ${manual ? 'manual' : 'auto'}">${manual ? '手動' : '自動'}</i></span>
+        <span class="speed-strip-val"><b>${info.rate.toFixed(1)}</b> 號／分</span>
+        <span class="speed-strip-moderow"><i class="speed-strip-mode ${manual ? 'manual' : 'auto'}">${manual ? '手動' : '自動'}</i></span>
+      </div>
+      <button type="button" class="speed-strip-auto" data-speed-strip="auto"${manual ? '' : ' disabled'}>回到自動</button>`;
+  }
+  el.classList.remove('hidden');
+  placeSpeedStrip(el);
+  clearTimeout(speedStripTimer);
+  speedStripTimer = setTimeout(hideSpeedStrip, SPEED_STRIP_MS);
+}
+function placeSpeedStrip(el) {
+  /* Sit over the stats row at the top of 拍賣中 (same place as the 復原 toast), as an overlay. */
+  const bar = document.querySelector('#main.live-mode .live-screen .live-bar');
+  const header = document.querySelector('#app > .header');
+  let top = 8;
+  if (bar) top = bar.getBoundingClientRect().top;
+  else if (header) top = header.getBoundingClientRect().bottom + 6;
+  el.style.top = Math.round(Math.max(4, top)) + 'px';
+}
+function hideSpeedStrip() {
+  clearTimeout(speedStripTimer);
+  speedStripTimer = null;
+  speedStrip = null;
+  const el = document.getElementById('speed-strip');
+  if (el) { el.classList.add('hidden'); el.innerHTML = ''; }
+}
+function onSpeedStripClick(e) {
+  const b = e.target && e.target.closest && e.target.closest('[data-speed-strip="auto"]');
+  if (!b || b.disabled || !speedStrip) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const { mid, half } = speedStrip;
+  applyMachineRate(mid, half, null, null);
+  showSpeedStrip(mid, half);
+  render();
+}
+
 function openSpeedPopup(machineId) {
   const half = state.currentHalf;
   const a = getAnchor(machineId, half);
@@ -7599,7 +7676,7 @@ function offerAdoptIfNeeded() {
   }
   if (!lots.length) {
     if (job.first && job.start != null && job.ser && job.start !== job.ser.lo) {
-      toast('這段起點是 ' + job.start + '。若起點不對，請長按「現在」，再按「改這段起點」。');
+      toast('這段起點是 ' + job.start + '。若起點不對，請長按「現在」改正。');
     }
     return;
   }
@@ -7771,7 +7848,7 @@ function xferEmptyMessage(machineId, half) {
   const curSer = cur != null ? seriesOf(cur, h) : null;
   const start = curSer ? seriesStart(machineId, h, curSer) : null;
   const hasAnyStart = (pathEntry(machineId, h).segs || []).some((s) => s && s.start != null) || start != null;
-  if (!hasAnyStart) return '請先設定這段起點（長按「現在」，再按「改這段起點」）。還沒有起點時，無法判斷哪一段是前面要轉走的號碼。';
+  if (!hasAnyStart) return '請先設定這段起點（長按「現在」）。還沒有起點時，無法判斷哪一段是前面要轉走的號碼。';
   return '這台目前沒有起點前面的未拍號碼可轉。';
 }
 
@@ -10886,7 +10963,7 @@ function renderLive() {
           <div class="col-name">${escapeHtml(title)}</div>
         </div>`;
       const foot = `<div class="live-col-foot hand-${thumbHand()}" data-stop="1">
-          <button type="button" class="live-cur hold-btn" data-act="edit-cur" data-hold="set-start" data-id="${m.id}" aria-label="輸入現在進度。長按號碼調速度，長按下面一行設定這段起點">
+          <button type="button" class="live-cur hold-btn" data-act="edit-cur" data-hold="set-start" data-id="${m.id}" aria-label="輸入現在進度，長按設定這段起點">
             <span class="cur-now-row${waiting ? ' waiting' : ''}">
               ${waiting ? '' : '<span class="cur-now-lbl">現在</span>'}
               <span class="cur-now-num${waiting ? ' waiting' : ''}">${curLabel}</span>
@@ -10894,8 +10971,8 @@ function renderLive() {
             <span class="live-info-lbl${infoLabel ? '' : ' empty'}">${infoLabel ? escapeHtml(infoLabel) : ''}</span>
           </button>
           <div class="live-cur-row">
-            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="-1" aria-label="進度減一">−</button>
-            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="1" aria-label="進度加一">＋</button>
+            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="-1" aria-label="進度減一，長按慢一點（速度 −0.5）">−</button>
+            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="1" aria-label="進度加一，長按快一點（速度 ＋0.5）">＋</button>
           </div>
           <div class="live-foot-actions">
             <button type="button" class="xfer-btn" data-act="open-xfer" data-id="${m.id}">轉台</button>
@@ -11118,7 +11195,7 @@ function renderSettings() {
         <button type="button" class="toggle${state.globalProgress !== false ? ' on' : ''}" data-act="toggle-global-progress"><i></i></button>
       </div>
       <div class="switch-row speed-row">
-        <div><div class="lbl">上半場速度</div><div class="sub">大宗、水菜（水果也用這個）每分鐘大概跳幾號，用來自動前跳，也用來估算還要幾分鐘輪到。左右拉：最慢 1、最快 12，預設 4。</div></div>
+        <div><div class="lbl">上半場速度</div><div class="sub">大宗、水菜（水果也用這個）每分鐘大概跳幾號，用來自動前跳，也用來估算還要幾分鐘輪到。左右拉：最慢 1、最快 12，預設 4。拍賣中長按「＋」快一點、長按「−」慢一點（每次 0.5），那一台今天改用你調的速度；按「回到自動」恢復。</div></div>
         <div class="speed-ctl">
           <input type="range" id="lots-per-min" class="speed-range" data-act="lots-per-min" min="1" max="12" step="0.1" value="${globalLotsPerMin().toFixed(1)}" aria-label="上半場速度，每分鐘幾號">
           <div class="speed-val"><b id="lots-per-min-val">${globalLotsPerMin().toFixed(1)}</b><span>號/分</span></div>
@@ -11296,7 +11373,7 @@ function renderModal() {
     return `<div class="overlay" data-act="ec-cancel">
       <div class="sheet cur-sheet hand-${thumbHand()}" data-stop="1">
         <h3>現在拍到哪一號？</h3>
-        <p>${escapeHtml(m?.name || '')}　直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。長按「現在」，再按「改這段起點」可改這段起點。</p>
+        <p>${escapeHtml(m?.name || '')}　直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。長按「現在」可改這段起點。</p>
         <div class="lot-display"><div class="num${ed.value ? '' : ' empty'}">${ed.value ? escapeHtml(ed.value) : '----'}</div></div>
         ${jumpRow}
         <div class="keypad">${keypad}</div>
@@ -11676,6 +11753,9 @@ function onClick(e) {
   }
 
   const btn = t.closest('[data-act]');
+  /* v161: a tap anywhere else closes the speed strip right away (its own 「回到自動」 is handled separately). */
+  const ghostOfHold = ignoreBumpClick && Date.now() - speedStepHeldAt < 1500;
+  if (speedStrip && !ghostOfHold && !(t.closest && t.closest('#speed-strip'))) hideSpeedStrip();
   if (t.closest('[data-stop]') && !btn) {
     e.stopPropagation();
     return;
@@ -12271,6 +12351,10 @@ function onClick(e) {
       enterPaddle();
       break;
     case 'bump':
+      if (ignoreBumpClick) {
+        ignoreBumpClick = false;
+        if (Date.now() - speedStepHeldAt < 1500) break; // v161: the click after a long-press ＋/− must not change 進度
+      }
       bumpCurrent(btn.dataset.id, Number(btn.dataset.d));
       buzz(8);
       break;
@@ -13151,7 +13235,7 @@ function armHoldFill(btn, ms) {
   btn.classList.add('holding');
 }
 
-function performHoldAction(act, btn, onNumber) {
+function performHoldAction(act, btn) {
   if (act === 'clear') {
     clearDraft();
     return;
@@ -13164,15 +13248,18 @@ function performHoldAction(act, btn, onNumber) {
   }
   if (act === 'set-start') {
     const id = btn && btn.dataset.id;
-    /* v160: holding the 現在 NUMBER opens 速度 (a 台 that has a number); holding the rest of the
-       button (the 起 line, the edges) or a 台 still 等待開始 opens 起點 as before. */
-    if (id && onNumber && openSpeedPopup(id)) return;
+    /* v161: long-press anywhere on 現在 opens 起點 again (as before v160). Speed is adjusted by
+       long-pressing the ＋ / − buttons under 現在. */
     if (id) openSetStart(id);
     return;
   }
   if (act === 'jump-next') {
     const id = btn && btn.dataset.id;
     if (id) jumpToNextSegment(id);
+  }
+  if (act === 'speed-step') {
+    const id = btn && btn.dataset.id;
+    if (id) speedStepHold(id, Number(btn.dataset.d) < 0 ? -SPEED_STEP : SPEED_STEP);
   }
 }
 
@@ -13181,11 +13268,12 @@ function onPressStart(e, pt) {
   if (dragState) cleanupDrag();
   const target = e.target && e.target.nodeType === 1 ? e.target : document.elementFromPoint(pt.x, pt.y);
   pressOrigin = { x: pt.x, y: pt.y, pointerCap: e.pointerId };
-  const holdBtn = target && target.closest && target.closest('[data-hold]');
+  const stepBtn = target && target.closest && target.closest('.cur-step[data-act="bump"]'); // v161
+  const holdBtn = stepBtn || (target && target.closest && target.closest('[data-hold]'));
   if (holdBtn && !target.closest('.del')) {
     pressOrigin.holdBtn = holdBtn;
-    pressOrigin.holdAct = holdBtn.dataset.hold || holdBtn.dataset.act;
-    const onNumber = !!(target.closest && target.closest('.cur-now-row:not(.waiting)')); // v160
+    pressOrigin.holdAct = stepBtn ? 'speed-step' : (holdBtn.dataset.hold || holdBtn.dataset.act);
+    if (stepBtn) { ignoreBumpClick = false; speedStepHeldAt = 0; }
     const holdMs = pressOrigin.holdAct === 'jump-next' ? JUMP_HOLD_MS : 500;
     if (pressOrigin.holdAct === 'jump-next' && e.cancelable) e.preventDefault();
     armHoldFill(holdBtn, holdMs);
@@ -13194,8 +13282,9 @@ function onPressStart(e, pt) {
       if (!pressOrigin || pressOrigin.holdBtn !== holdBtn) return;
       pressOrigin.holdDone = true;
       holdBtn.classList.remove('holding');
-      ignoreHoldClick = true;
-      performHoldAction(pressOrigin.holdAct, holdBtn, onNumber);
+      if (pressOrigin.holdAct === 'speed-step') { ignoreBumpClick = true; speedStepHeldAt = Date.now(); }
+      else ignoreHoldClick = true;
+      performHoldAction(pressOrigin.holdAct, holdBtn);
     }, holdMs);
     return;
   }
@@ -13454,6 +13543,7 @@ function bind() {
   document.addEventListener('pointerup', onPaddleExitPointerUp, true);
   document.addEventListener('pointercancel', onPaddleExitPointerUp, true);
   document.addEventListener('click', (e) => { syncWakeLock(); onClick(e); maybeReloadForNewSW(); maybeRollAuctionDay(); });
+  document.addEventListener('click', onSpeedStripClick);
   document.addEventListener('pointerdown', startPressFlash, { capture: true, passive: true });
   document.addEventListener('scroll', (e) => {
     const t = e.target;
@@ -13495,7 +13585,7 @@ function bind() {
     });
   }
   document.addEventListener('contextmenu', (e) => {
-    if (dragState || e.target.closest('.key, #paddle, .nav, .btn-save, .mini-paddle, .step-btn, .item-btn, .recent-chip, .lot-cell, .live-col, .live-col-head, .prio-hit, .jump-btn, .hold-btn, .plan-qty-step, .plan-qty-plus, .plan-qty-minus, .plan-qty-num')) {
+    if (dragState || e.target.closest('.key, #paddle, .nav, .btn-save, .mini-paddle, .step-btn, .item-btn, .recent-chip, .lot-cell, .live-col, .live-col-head, .prio-hit, .jump-btn, .hold-btn, .cur-step, .plan-qty-step, .plan-qty-plus, .plan-qty-minus, .plan-qty-num')) {
       e.preventDefault();
     }
   });
@@ -13506,7 +13596,7 @@ function bind() {
     }, 30000);
   }
   document.addEventListener('selectstart', (e) => {
-    if (dragState || e.target.closest('.lot-cell, .live-col-head, .live-col-list, .item-btn, .item-pick, .jump-btn, .hold-btn')) e.preventDefault();
+    if (dragState || e.target.closest('.lot-cell, .live-col-head, .live-col-list, .item-btn, .item-pick, .jump-btn, .hold-btn, .cur-step')) e.preventDefault();
   });
   document.addEventListener('touchstart', (e) => {
     if (e.target && e.target.closest && e.target.closest('.jump-btn')) {
