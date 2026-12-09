@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v159';
+const APP_VERSION = 'v160';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -1037,8 +1037,18 @@ function migrateAfternoonV98(merged) {
   return applyAfternoonDefaultRanges(list);
 }
 
+let auctionDayStartMemo = { key: '', val: 0 };
 function auctionDayStartMs(day) {
   const iso = String(day || (state && state.day) || '');
+  const cutoff0 = (typeof dayCutoffHour === 'function') ? dayCutoffHour() : 15;
+  /* v160: lotsPerMin() asks this for every 台 on every render; the answer only changes with the day or the cutoff hour. */
+  const memoKey = iso + '|' + cutoff0;
+  if (auctionDayStartMemo.key === memoKey) return auctionDayStartMemo.val;
+  const val = auctionDayStartMsCompute(iso);
+  auctionDayStartMemo = { key: memoKey, val };
+  return val;
+}
+function auctionDayStartMsCompute(iso) {
   const p = iso.split('-').map(Number);
   if (p.length !== 3 || !p[0] || !p[1] || !p[2]) return 0;
   const cutoff = (typeof dayCutoffHour === 'function') ? dayCutoffHour() : 15;
@@ -5157,10 +5167,194 @@ function lotsPerMin(machineId, half) {
   if (machineId) {
     const h = half || (state && state.currentHalf);
     const a = state && state.progressAnchors && state.progressAnchors[h] && state.progressAnchors[h][machineId];
-    const r = a && typeof a === 'object' && !a.cleared ? cleanAnchorRate(a.rate) : null;
+    /* v160: a speed left on yesterday's anchor never carries into a new auction day. */
+    const r = a && typeof a === 'object' && !a.cleared && !isStaleProgressAt(a.at, state && state.day) ? cleanAnchorRate(a.rate) : null;
     if (r) return r;
   }
   return settingLotsPerMin(machineId, half);
+}
+
+/* ---------- v160: 每台自動量速度 + 長按「現在」手動調 ----------
+   anchor.rate = the speed this 台 counts at (already synced by 全體進度 and the room).
+   anchor.rs   = where that speed came from: 'a' measured from typed 現在 numbers, 'm' set by hand.
+   No rs = the 設定 speed (or an older phone's speed), exactly as before. */
+const AUTO_RATE_MIN_GAP_MS = 20 * 1000;      // closer than this: too short to measure
+const AUTO_RATE_MAX_GAP_MS = 10 * 60 * 1000; // further apart: 台 paused / ended / Frank was away
+const AUTO_RATE_MIN_STEPS = 2;               // at least 2 lots moved
+const AUTO_RATE_KEEP = 5;                    // smooth over the last 5 good intervals
+const AUTO_RATE_OUTLIER = 3;                 // an interval 3x faster/slower than the usual waits for a second one like it
+const SPEED_STEP = 0.5;
+const SPEED_FINE = 0.1;
+
+function rateAutoDay() {
+  if (!state) return null;
+  const ok = state.rateAuto && typeof state.rateAuto === 'object' && !Array.isArray(state.rateAuto)
+    && state.rateAuto.day === state.day && state.rateAuto.m && typeof state.rateAuto.m === 'object';
+  if (!ok) state.rateAuto = { day: state.day, m: {} }; // a new auction day starts from nothing
+  return state.rateAuto.m;
+}
+function peekRateRec(machineId, half) {
+  const ra = state && state.rateAuto;
+  if (!ra || ra.day !== state.day || !ra.m) return null;
+  return ra.m[(half || state.currentHalf) + '|' + machineId] || null;
+}
+function breakHeardLast(machineId, half) {
+  const rec = peekRateRec(machineId, half);
+  if (rec) rec.last = null;
+}
+function rateMedian(arr) {
+  const v = arr.slice().sort((a, b) => a - b);
+  const m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+function rateEstimate(samples) {
+  if (!Array.isArray(samples) || !samples.length) return null;
+  let r;
+  if (samples.length >= 3) {
+    r = rateMedian(samples.map((x) => x.r));
+  } else {
+    let st = 0, ms = 0;
+    for (const x of samples) { st += x.st; ms += x.ms; }
+    r = ms > 0 ? st / (ms / 60000) : null;
+  }
+  return cleanAnchorRate(r);
+}
+function pushRateSample(rec, sample) {
+  const est = rateEstimate(rec.s);
+  const odd = est && rec.s.length >= 2
+    && (sample.r > est * AUTO_RATE_OUTLIER || sample.r < est / AUTO_RATE_OUTLIER);
+  if (odd) {
+    const o = rec.o;
+    if (o && Math.abs(sample.r - o.r) <= 0.35 * Math.max(sample.r, o.r)) {
+      rec.s = [o, sample]; // two in a row agree: the auctioneer really changed pace
+      rec.o = null;
+    } else {
+      rec.o = sample;      // one odd interval (a 跳號?) does not move the speed
+      return est;
+    }
+  } else {
+    rec.s.push(sample);
+    if (rec.s.length > AUTO_RATE_KEEP) rec.s.shift();
+    rec.o = null;
+  }
+  return rateEstimate(rec.s);
+}
+/* A typed 現在 number the auctioneer really reached (called once per commit, never per key).
+   Returns this 台's smoothed 號/分, or null while there is no good interval yet. */
+function noteHeardNumber(machineId, half, n, atMs) {
+  const h = half || state.currentHalf;
+  const num = Number(n);
+  if (!machineId || !Number.isFinite(num)) return null;
+  const recs = rateAutoDay();
+  if (!recs) return null;
+  const key = h + '|' + machineId;
+  const rec = recs[key] || (recs[key] = { last: null, s: [], o: null });
+  if (!Array.isArray(rec.s)) rec.s = [];
+  const prev = rec.last;
+  rec.last = { n: num, at: atMs };
+  const raw = state.progressAnchors && state.progressAnchors[h] && state.progressAnchors[h][machineId];
+  if (raw && raw.rs === 'm' && !raw.cleared) return null; // set by hand: the typed numbers do not change it
+  if (!prev || !Number.isFinite(prev.n) || !Number.isFinite(prev.at)) return null;
+  const gap = atMs - prev.at;
+  if (!(gap >= AUTO_RATE_MIN_GAP_MS && gap <= AUTO_RATE_MAX_GAP_MS)) return null; // too short / too long
+  const steps = num - prev.n;
+  if (!(steps >= AUTO_RATE_MIN_STEPS)) return null; // same number or backwards
+  const ser = seriesOf(num, h);
+  const pser = seriesOf(prev.n, h);
+  if (!ser || !pser || ser.key !== pser.key) return null; // jumped to another 號段
+  const start = seriesStart(machineId, h, ser);
+  if (start != null && !inSameStartSegment(prev.n, num, start, ser)) return null; // across the wrap
+  const r = steps / (gap / 60000);
+  if (!cleanAnchorRate(r)) return null; // outside ANCHOR_RATE_MIN/MAX
+  return pushRateSample(rec, { r: Math.round(r * 100) / 100, st: steps, ms: gap });
+}
+function clearRateSamples(machineId, half) {
+  const rec = peekRateRec(machineId, half);
+  if (rec) { rec.s = []; rec.o = null; }
+}
+
+/* The speed a 台 counts at now, and where it comes from: 'manual' | 'auto' (measured) | 'setting'. */
+function machineRateInfo(machineId, half) {
+  const h = half || (state && state.currentHalf);
+  const raw = state && state.progressAnchors && state.progressAnchors[h] && state.progressAnchors[h][machineId];
+  const rate = lotsPerMin(machineId, h);
+  let src = 'setting';
+  if (raw && typeof raw === 'object' && !raw.cleared && cleanAnchorRate(raw.rate) && !isStaleProgressAt(raw.at, state.day)) {
+    if (raw.rs === 'm') src = 'manual';
+    else if (raw.rs === 'a') src = 'auto';
+  }
+  return { rate, src };
+}
+
+/* Put a new speed on a 台 and keep its number going: a running 台 continues from the number it
+   shows now, a stopped one keeps its number and stays stopped (same as the 設定 slider). */
+function applyMachineRate(machineId, half, rate, rs) {
+  const h = half || state.currentHalf;
+  const a = getAnchor(machineId, h);
+  if (!a || a.cleared || a.number == null) return false;
+  const r = rs ? cleanAnchorRate(rate) : null;
+  if (rs && !r) return false;
+  const running = isAutoRunning(machineId, h);
+  const cur = currentOf(machineId, h);
+  const extra = rs ? { rate: r, rs } : { dropRate: true };
+  if (running && cur != null) {
+    if (!state.currentNumbers[h]) state.currentNumbers[h] = {};
+    state.currentNumbers[h][machineId] = cur;
+    writeAnchor(machineId, h, Object.assign({ number: cur, at: nowDate().getTime(), paused: false, ended: false }, extra));
+  } else {
+    writeAnchor(machineId, h, Object.assign({ number: a.number, at: a.at, paused: a.paused, ended: a.ended, seeded: a.seeded }, extra));
+  }
+  if (rs === 'm') clearRateSamples(machineId, h); // Frank said the measured one was wrong: measure again later
+  saveState();
+  syncProgressTimer();
+  return true;
+}
+function nudgeMachineRate(machineId, half, delta) {
+  const info = machineRateInfo(machineId, half);
+  let next = Math.round((info.rate + delta) * 10) / 10;
+  next = Math.min(ANCHOR_RATE_MAX, Math.max(ANCHOR_RATE_MIN, next));
+  if (next === info.rate) {
+    toast(next <= ANCHOR_RATE_MIN ? '已經是最慢了' : '已經是最快了');
+    return false;
+  }
+  return applyMachineRate(machineId, half, next, 'm');
+}
+function openSpeedPopup(machineId) {
+  const half = state.currentHalf;
+  const a = getAnchor(machineId, half);
+  if (!a || a.cleared || a.number == null) return false;
+  modal = { type: 'speed', machineId, half };
+  render();
+  return true;
+}
+function renderSpeedModal() {
+  const mid = modal.machineId;
+  const half = modal.half || state.currentHalf;
+  const info = machineRateInfo(mid, half);
+  const manual = info.src === 'manual';
+  const label = manual ? '手動' : '自動';
+  const note = manual
+    ? '這是你調的速度，今天會一直用這個。'
+    : (info.src === 'auto' ? '從你輸入的「現在」號碼量出來的。' : '還量不到，先用設定裡的速度。');
+  return `<div class="overlay center" data-act="modal-cancel">
+      <div class="sheet speed-sheet" data-stop="1">
+        <h3>${escapeHtml(columnTitleOf(mid, half))}　速度</h3>
+        <div class="speed-now"><span class="speed-num">${info.rate.toFixed(1)}</span><span class="speed-unit">號／分</span></div>
+        <div class="speed-mode ${manual ? 'manual' : 'auto'}">${label}</div>
+        <p class="speed-note">${escapeHtml(note)}</p>
+        <div class="speed-row">
+          <button type="button" class="btn speed-btn" data-act="speed-slow">慢一點<small>−0.5</small></button>
+          <button type="button" class="btn speed-btn primary" data-act="speed-fast">快一點<small>＋0.5</small></button>
+        </div>
+        <div class="speed-row fine">
+          <button type="button" class="btn speed-fine-btn" data-act="speed-slow-fine">微調 −0.1</button>
+          <button type="button" class="btn speed-fine-btn" data-act="speed-fast-fine">微調 ＋0.1</button>
+        </div>
+        <button type="button" class="btn speed-wide" data-act="speed-auto"${manual ? '' : ' disabled'}>回到自動</button>
+        <button type="button" class="btn speed-wide" data-act="speed-start">改這段起點</button>
+        <button type="button" class="btn speed-wide speed-close" data-act="modal-cancel">關閉</button>
+      </div>
+    </div>`;
 }
 
 /* This phone's own 設定 speed for a 台 (slider value), ignoring any received speed. */
@@ -5427,6 +5621,11 @@ function restoreCurrent(snap) {
       paused: true,
       ended: false
     });
+  }
+  if (Object.prototype.hasOwnProperty.call(snap, 'rateRec')) { // v160: undo also takes back the measured interval
+    const recs = rateAutoDay();
+    const k = half + '|' + snap.machineId;
+    if (recs) { if (snap.rateRec) recs[k] = structuredClone(snap.rateRec); else delete recs[k]; }
   }
   if (snap.seriesPath && typeof snap.seriesPath === 'object') state.seriesPath = structuredClone(snap.seriesPath);
   if (snap.seriesPlans && typeof snap.seriesPlans === 'object') state.seriesPlans = structuredClone(snap.seriesPlans);
@@ -7161,7 +7360,9 @@ function getAnchor(machineId, half) {
     paused: !!a.paused,
     ended: !!a.ended,
     seeded: !!a.seeded,
-    cleared: !!a.cleared
+    cleared: !!a.cleared,
+    rate: cleanAnchorRate(a.rate),
+    rs: a.rs === 'a' || a.rs === 'm' ? a.rs : ''
   };
 }
 
@@ -7170,8 +7371,10 @@ function writeAnchor(machineId, half, anchor) {
   const h = half || state.currentHalf;
   if (!state.progressAnchors) state.progressAnchors = defaultAnchors(state.machines);
   if (!state.progressAnchors[h]) state.progressAnchors[h] = {};
+  const prevRaw = state.progressAnchors[h][machineId];
   if (!anchor) {
     state.progressAnchors[h][machineId] = { number: null, at: nowDate().getTime(), paused: true, ended: false, cleared: true };
+    breakHeardLast(machineId, h);
     return;
   }
   state.progressAnchors[h][machineId] = {
@@ -7182,9 +7385,22 @@ function writeAnchor(machineId, half, anchor) {
     cleared: false,
     seeded: !!anchor.seeded
   };
-  /* v132: only a received speed is kept on the anchor; a number set here uses this phone's 設定 speed. */
-  const rate = cleanAnchorRate(anchor.rate);
-  if (rate) state.progressAnchors[h][machineId].rate = rate;
+  /* A pause or the end of a 台 makes the time since the last typed number meaningless for measuring. */
+  if (anchor.paused || anchor.ended) breakHeardLast(machineId, h);
+  /* v132: a received speed is kept on the anchor; a number set here uses this phone's 設定 speed.
+     v160: a speed that was measured ('a') or set by hand ('m') today stays with the 台 through
+     pause / resume / a new number, until the 設定 slider moves or the day changes. */
+  let rate = cleanAnchorRate(anchor.rate);
+  let rs = rate && (anchor.rs === 'a' || anchor.rs === 'm') ? anchor.rs : '';
+  if (!rate && !anchor.dropRate && prevRaw && typeof prevRaw === 'object' && !prevRaw.cleared
+      && (prevRaw.rs === 'a' || prevRaw.rs === 'm') && !isStaleProgressAt(prevRaw.at, state.day)) {
+    rate = cleanAnchorRate(prevRaw.rate);
+    rs = rate ? prevRaw.rs : '';
+  }
+  if (rate) {
+    state.progressAnchors[h][machineId].rate = rate;
+    if (rs) state.progressAnchors[h][machineId].rs = rs;
+  }
 }
 
 /* v132 (Frank 12/01): after a speed slider is let go, every 台 that speed applies to
@@ -7208,10 +7424,11 @@ function applySpeedChange(setFn) {
     if (!state.currentNumbers[b.half]) state.currentNumbers[b.half] = {};
     if (b.running && b.cur != null) {
       state.currentNumbers[b.half][b.id] = b.cur;
-      writeAnchor(b.id, b.half, { number: b.cur, at: nowDate().getTime(), paused: false, ended: false });
+      writeAnchor(b.id, b.half, { number: b.cur, at: nowDate().getTime(), paused: false, ended: false, dropRate: true });
     } else {
-      writeAnchor(b.id, b.half, { number: b.a.number, at: b.a.at, paused: b.a.paused, ended: b.a.ended, seeded: b.a.seeded });
+      writeAnchor(b.id, b.half, { number: b.a.number, at: b.a.at, paused: b.a.paused, ended: b.a.ended, seeded: b.a.seeded, dropRate: true });
     }
+    clearRateSamples(b.id, b.half); // v160: the slider is a deliberate new speed; start measuring again
   }
 }
 
@@ -7291,6 +7508,7 @@ function snapshotProgress(machineId, half) {
     machineId,
     current: currentOf(machineId, h),
     anchor: a ? { ...a } : null,
+    rateRec: (() => { const r = peekRateRec(machineId, h); return r ? structuredClone(r) : null; })(), // v160
     seriesPath: state.seriesPath ? structuredClone(state.seriesPath) : null,
     seriesPlans: state.seriesPlans ? structuredClone(state.seriesPlans) : null,
     machineMerges: state.machineMerges ? structuredClone(state.machineMerges) : null
@@ -7324,7 +7542,9 @@ function setProgress(machineId, next, half, opts) {
         number: n,
         at: nowDate().getTime(),
         paused: !autoAdvanceOn(),
-        ended: false
+        ended: false,
+        rate: opts.learnedRate || undefined,
+        rs: opts.learnedRate ? 'a' : undefined
       });
       if (!opts.noFollow) liveScrollFollow[machineId] = true;
       if (!opts.silentAdopt && pathInfo && pathInfo.ser) {
@@ -7379,7 +7599,7 @@ function offerAdoptIfNeeded() {
   }
   if (!lots.length) {
     if (job.first && job.start != null && job.ser && job.start !== job.ser.lo) {
-      toast('這段起點是 ' + job.start + '。若起點不對，請長按「現在」改正。');
+      toast('這段起點是 ' + job.start + '。若起點不對，請長按「現在」，再按「改這段起點」。');
     }
     return;
   }
@@ -7551,7 +7771,7 @@ function xferEmptyMessage(machineId, half) {
   const curSer = cur != null ? seriesOf(cur, h) : null;
   const start = curSer ? seriesStart(machineId, h, curSer) : null;
   const hasAnyStart = (pathEntry(machineId, h).segs || []).some((s) => s && s.start != null) || start != null;
-  if (!hasAnyStart) return '請先設定這段起點（長按「現在」）。還沒有起點時，無法判斷哪一段是前面要轉走的號碼。';
+  if (!hasAnyStart) return '請先設定這段起點（長按「現在」，再按「改這段起點」）。還沒有起點時，無法判斷哪一段是前面要轉走的號碼。';
   return '這台目前沒有起點前面的未拍號碼可轉。';
 }
 
@@ -7763,6 +7983,7 @@ function startColumnFromLot(lot) {
   const n = clampProgress(lot.number);
   if (n == null) return false;
   const start = inferredSeriesStart(mid, half, n);
+  noteHeardNumber(mid, half, n, nowDate().getTime()); // v160: first point for measuring this 台's speed
   setProgress(mid, n, half, { silentAdopt: true, noFollow: true, start: start != null ? start : undefined });
   return true;
 }
@@ -8617,7 +8838,9 @@ function setCurrent(machineId, value) {
     return;
   }
   const snap = snapshotProgress(machineId, half);
-  setProgress(machineId, next, half, { typed: true });
+  /* v160: the typed number is what the auctioneer just reached: measure this 台's speed from it. */
+  const learnedRate = next == null ? null : noteHeardNumber(machineId, half, next, nowDate().getTime());
+  setProgress(machineId, next, half, { typed: true, learnedRate });
   offerUndo(snap, next == null ? '已清除進度' : `${next}　已設為現在進度`);
   render();
   offerAdoptIfNeeded();
@@ -10663,7 +10886,7 @@ function renderLive() {
           <div class="col-name">${escapeHtml(title)}</div>
         </div>`;
       const foot = `<div class="live-col-foot hand-${thumbHand()}" data-stop="1">
-          <button type="button" class="live-cur hold-btn" data-act="edit-cur" data-hold="set-start" data-id="${m.id}" aria-label="輸入現在進度，長按設定這段起點">
+          <button type="button" class="live-cur hold-btn" data-act="edit-cur" data-hold="set-start" data-id="${m.id}" aria-label="輸入現在進度。長按號碼調速度，長按下面一行設定這段起點">
             <span class="cur-now-row${waiting ? ' waiting' : ''}">
               ${waiting ? '' : '<span class="cur-now-lbl">現在</span>'}
               <span class="cur-now-num${waiting ? ' waiting' : ''}">${curLabel}</span>
@@ -11001,6 +11224,7 @@ function renderSetup() {
 function renderModal() {
   if (!modal) return '';
   if (modal.type === 'sync-name' && typeof renderSyncNameModal === 'function') return renderSyncNameModal();
+  if (modal.type === 'speed') return renderSpeedModal();
   if (modal.type === 'confirm') {
     return `<div class="overlay" data-act="modal-cancel">
       <div class="sheet${modal.big ? ' confirm-big' : ''}" data-stop="1">
@@ -11072,7 +11296,7 @@ function renderModal() {
     return `<div class="overlay" data-act="ec-cancel">
       <div class="sheet cur-sheet hand-${thumbHand()}" data-stop="1">
         <h3>現在拍到哪一號？</h3>
-        <p>${escapeHtml(m?.name || '')}　直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。長按「現在」可改這段起點。</p>
+        <p>${escapeHtml(m?.name || '')}　直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。長按「現在」，再按「改這段起點」可改這段起點。</p>
         <div class="lot-display"><div class="num${ed.value ? '' : ' empty'}">${ed.value ? escapeHtml(ed.value) : '----'}</div></div>
         ${jumpRow}
         <div class="keypad">${keypad}</div>
@@ -12240,6 +12464,32 @@ function onClick(e) {
     case 'wipe-phone':
       askWipePhone();
       break;
+    case 'speed-slow':
+    case 'speed-fast':
+    case 'speed-slow-fine':
+    case 'speed-fast-fine':
+      if (modal && modal.type === 'speed') {
+        const fine = act.endsWith('-fine');
+        const d = (fine ? SPEED_FINE : SPEED_STEP) * (act.startsWith('speed-slow') ? -1 : 1);
+        nudgeMachineRate(modal.machineId, modal.half, d);
+        buzz(10);
+        render();
+      }
+      break;
+    case 'speed-auto':
+      if (modal && modal.type === 'speed') {
+        applyMachineRate(modal.machineId, modal.half, null, null);
+        toast('已回到自動');
+        render();
+      }
+      break;
+    case 'speed-start':
+      if (modal && modal.type === 'speed') {
+        const id = modal.machineId;
+        modal = null;
+        openSetStart(id);
+      }
+      break;
     case 'modal-ok':
       if (modal?.onOk) modal.onOk();
       else {
@@ -12901,7 +13151,7 @@ function armHoldFill(btn, ms) {
   btn.classList.add('holding');
 }
 
-function performHoldAction(act, btn) {
+function performHoldAction(act, btn, onNumber) {
   if (act === 'clear') {
     clearDraft();
     return;
@@ -12914,6 +13164,9 @@ function performHoldAction(act, btn) {
   }
   if (act === 'set-start') {
     const id = btn && btn.dataset.id;
+    /* v160: holding the 現在 NUMBER opens 速度 (a 台 that has a number); holding the rest of the
+       button (the 起 line, the edges) or a 台 still 等待開始 opens 起點 as before. */
+    if (id && onNumber && openSpeedPopup(id)) return;
     if (id) openSetStart(id);
     return;
   }
@@ -12932,6 +13185,7 @@ function onPressStart(e, pt) {
   if (holdBtn && !target.closest('.del')) {
     pressOrigin.holdBtn = holdBtn;
     pressOrigin.holdAct = holdBtn.dataset.hold || holdBtn.dataset.act;
+    const onNumber = !!(target.closest && target.closest('.cur-now-row:not(.waiting)')); // v160
     const holdMs = pressOrigin.holdAct === 'jump-next' ? JUMP_HOLD_MS : 500;
     if (pressOrigin.holdAct === 'jump-next' && e.cancelable) e.preventDefault();
     armHoldFill(holdBtn, holdMs);
@@ -12941,7 +13195,7 @@ function onPressStart(e, pt) {
       pressOrigin.holdDone = true;
       holdBtn.classList.remove('holding');
       ignoreHoldClick = true;
-      performHoldAction(pressOrigin.holdAct, holdBtn);
+      performHoldAction(pressOrigin.holdAct, holdBtn, onNumber);
     }, holdMs);
     return;
   }

@@ -54,7 +54,7 @@ if (!process.env.SYNC_SECRET) {
   console.log('SYNC_SECRET not set; using a process-local key (restore tickets will not survive restarts)');
 }
 
-const SERVER_VERSION = 'v159';
+const SERVER_VERSION = 'v160';
 const OUTAGE_FROM = Date.parse('2026-12-03T16:55:00Z'); // 12/4 00:55 Taipei: free Key Value restarted (rooms wiped)
 const OUTAGE_TO = Date.parse('2026-12-03T19:03:00Z');   // 12/4 03:03 Taipei: v145 server live
 const rooms = new Map();
@@ -180,14 +180,18 @@ function gpNormalize(msg) {
   };
   // v132: optional counting speed (號/分) of the sender. Old apps send none and ignore it.
   const rate = Number(a.rate);
-  if (!cleared && Number.isFinite(rate) && rate >= 0.5 && rate <= 30) out.rate = Math.round(rate * 10) / 10;
+  if (!cleared && Number.isFinite(rate) && rate >= 0.5 && rate <= 30) {
+    out.rate = Math.round(rate * 10) / 10;
+    // v160: where the speed came from: 'a' measured from typed numbers, 'm' set by hand.
+    if (a.rs === 'a' || a.rs === 'm') out.rs = a.rs;
+  }
   return out;
 }
 
 /* Same content (auto-advance anchor within a few seconds): ignore, avoids echo loops. */
 function gpSame(a, b) {
   return !!a && !!b && a.number === b.number && !!a.cleared === !!b.cleared
-    && !!a.paused === !!b.paused && !!a.ended === !!b.ended && (a.rate || 0) === (b.rate || 0)
+    && !!a.paused === !!b.paused && !!a.ended === !!b.ended && (a.rate || 0) === (b.rate || 0) && (a.rs || '') === (b.rs || '')
     && Math.abs(Number(a.at) - Number(b.at)) < 5000;
 }
 

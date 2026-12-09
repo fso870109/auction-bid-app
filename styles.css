@@ -7555,3 +7555,57 @@ html.is-dragging .item-pick {
 .sheet.confirm-big .sheet-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
 .sheet.confirm-big .sheet-actions .btn { width: 100%; min-height: 64px; font-size: 22px; font-weight: 800; }
 .wipe-phone-btn { min-height: 52px; font-size: 18px; font-weight: 800; }
+
+/* v160: hold the 現在 number → 速度 popup. No callout / text selection on the hold button (iOS). */
+.live-col-foot .live-cur,
+.live-col-foot .live-cur * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* v160: large-text speed popup (Frank: poor eyesight) */
+.sheet.speed-sheet { text-align: center; }
+.sheet.speed-sheet h3 { font-size: 26px; line-height: 1.3; margin-bottom: 6px; }
+.speed-now { display: flex; align-items: baseline; justify-content: center; gap: 10px; margin: 4px 0 2px; }
+.speed-num { font-size: 72px; line-height: 1.05; font-weight: 900; color: var(--yellow); font-variant-numeric: tabular-nums; }
+.speed-unit { font-size: 26px; font-weight: 800; color: #fff; }
+.speed-mode {
+  display: inline-block; margin: 2px auto 6px; padding: 4px 22px; border-radius: 999px;
+  font-size: 28px; font-weight: 900; line-height: 1.3;
+}
+.speed-mode.auto { background: #1f3a5c; color: #cfe6ff; }
+.speed-mode.manual { background: #ffe500; color: #111; }
+.sheet.speed-sheet p.speed-note { font-size: 20px; line-height: 1.45; font-weight: 600; color: #e6e6e6; margin: 0 0 12px; }
+.speed-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 10px; }
+.speed-btn { min-height: 84px; font-size: 30px; font-weight: 900; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.speed-btn small { font-size: 22px; font-weight: 800; opacity: 0.85; }
+.speed-fine-btn { min-height: 56px; font-size: 21px; font-weight: 800; }
+.speed-wide { width: 100%; min-height: 64px; font-size: 24px; font-weight: 800; margin: 0 0 10px; }
+.speed-wide[disabled] { opacity: 0.4; }
+.speed-close { margin-bottom: 0; }
+/* v160: narrow phones / big system font: keep the popup words on one line */
+.speed-btn, .speed-fine-btn, .speed-unit, .speed-mode, .speed-wide { white-space: nowrap; }
+@media (max-width: 380px) {
+  .speed-num { font-size: 60px; }
+  .speed-unit { font-size: 22px; }
+  .speed-btn { font-size: 26px; min-height: 76px; }
+  .speed-btn small { font-size: 20px; }
+  .speed-fine-btn { font-size: 18px; }
+  .speed-wide { font-size: 22px; }
+  .sheet.speed-sheet p.speed-note { font-size: 18px; }
+}
+.speed-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.speed-btn, .speed-fine-btn { padding-left: 4px; padding-right: 4px; }
+@media (max-width: 300px) {
+  .speed-num { font-size: 52px; }
+  .speed-btn { font-size: 22px; }
+  .speed-btn small { font-size: 18px; }
+  .speed-fine-btn { font-size: 16px; }
+  .speed-mode { font-size: 24px; padding: 4px 16px; }
+}
+@media (max-width: 300px) {
+  .speed-row { grid-template-columns: minmax(0, 1fr); }
+  .speed-btn { min-height: 68px; }
+  .speed-fine-btn { min-height: 52px; }
+}

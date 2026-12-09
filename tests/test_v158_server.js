@@ -58,7 +58,7 @@ const lot = (id, extra) => Object.assign({ id, number: '1234', note: 'x', update
   B.code = A.code; B.token = r.deviceToken; B.ticket = r.restoreToken;
   await start(NEW, {});
   let wa = await auth(A), wb = await auth(B);
-  ok(wa.first && wa.first.type === 'hello' && wa.first.status === 'approved' && wa.first.role === 'owner' && wa.first.serverVersion === 'v159', 'v158: owner phone still approved as owner, no re-approval');
+  ok(wa.first && wa.first.type === 'hello' && wa.first.status === 'approved' && wa.first.role === 'owner' && wa.first.serverVersion === 'v160', 'v158: owner phone still approved as owner, no re-approval');
   ok(wb.first && wb.first.status === 'approved', 'v158: second phone still approved');
   ok(wa.first && wa.first.code === A.code, 'hello carries the (unchanged) room code');
   wb.close();

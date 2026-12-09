@@ -62,18 +62,21 @@ function gpAnchorOf(half, mid) {
   if (!cleared && typeof lotsPerMin === 'function' && typeof cleanAnchorRate === 'function') {
     const r = cleanAnchorRate(lotsPerMin(mid, half));
     if (r) out.rate = r;
+    /* v160: 'a' = measured from typed numbers, 'm' = set by hand (only when that is where the speed came from). */
+    if (r && (a.rs === 'a' || a.rs === 'm') && cleanAnchorRate(a.rate) === r
+        && !(typeof isStaleProgressAt === 'function' && isStaleProgressAt(at, state.day))) out.rs = a.rs;
   }
   return out;
 }
 
 function gpSig(a) {
-  return a ? JSON.stringify([a.number, a.cleared, a.paused, a.ended, a.at, a.rate || 0]) : '';
+  return a ? JSON.stringify([a.number, a.cleared, a.paused, a.ended, a.at, a.rate || 0, a.rs || '']) : '';
 }
 
 function gpEquivalent(a, b) {
   if (!a || !b) return false;
   return a.number === b.number && !!a.cleared === !!b.cleared && !!a.paused === !!b.paused
-    && !!a.ended === !!b.ended && (a.rate || 0) === (b.rate || 0)
+    && !!a.ended === !!b.ended && (a.rate || 0) === (b.rate || 0) && (a.rs || '') === (b.rs || '')
     && Math.abs(Number(a.at) - Number(b.at)) < GP_SAME_AT_MS;
 }
 
@@ -197,7 +200,10 @@ function gpApplyEntry(half, mid, entry, serverNow) {
   };
   /* v132: sender's speed; old app versions send none, then this phone's own 設定 speed is used. */
   const rRate = typeof cleanAnchorRate === 'function' ? cleanAnchorRate(entry.rate) : null;
-  if (rRate && !remote.cleared) remote.rate = rRate;
+  if (rRate && !remote.cleared) {
+    remote.rate = rRate;
+    if (entry.rs === 'a' || entry.rs === 'm') remote.rs = entry.rs; // v160
+  }
   if (typeof isStaleProgressAt === 'function' && isStaleProgressAt(remote.at, day)) return false;
   if (state.gpIgnoreBefore && Number(remote.at) < Number(state.gpIgnoreBefore)
       && Number(entry.ts || remote.at) < Number(state.gpIgnoreBefore)) {
@@ -221,6 +227,7 @@ function gpApplyEntry(half, mid, entry, serverNow) {
     const own = cleanAnchorRate(settingLotsPerMin(mid, half));
     if (own) remoteCmp.rate = own;
   }
+  if (!remoteCmp.rate) delete remoteCmp.rs;
   if (!localSeeded && gpEquivalent(local, remoteCmp)) {
     gpKnown[key] = gpSig(local);
     return false;
@@ -239,7 +246,10 @@ function gpApplyEntry(half, mid, entry, serverNow) {
     ended: remote.ended,
     cleared: remote.cleared
   };
-  if (remote.rate) state.progressAnchors[half][mid].rate = remote.rate;
+  if (remote.rate) {
+    state.progressAnchors[half][mid].rate = remote.rate;
+    if (remote.rs) state.progressAnchors[half][mid].rs = remote.rs;
+  }
   delete gpOwn[key];
   state.currentNumbers[half][mid] = remote.cleared ? null : remote.number;
   gpKnown[key] = gpSig(gpAnchorOf(half, mid));

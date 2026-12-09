@@ -10,3 +10,13 @@
 - Known failures that already exist on earlier versions: v128 (button order), v130, v131, v134, v144,
   v136/v145 (baseline-version labels), v146 (a)(b)(f) (ticketless rebuild removed on purpose in v158),
   v147_bagged_baby (superseded by v148).
+
+## v160 (auto speed per 台 + long-press speed popup)
+- `test_v160_speed.py` — automatic speed rules (mocked clock), the popup, long-press vs tap/scroll on Android 412@100,
+  Android 320@130 and an iPhone-390 emulation in Chromium (real WebKit is not installable on the box), no layout change,
+  no per-keystroke measuring. Screenshots go to `/workspace/auction-bid-app-notes/v160-shots/`.
+- `test_v160_gp.py` — speed + mark travelling through 全體進度 and room sync (needs the local sync server on 8787,
+  `AUTO_APPROVE_DEVICES=2`, and the v159 copy on 8826 for the old-phone check).
+- `test_v160_server.js` — server keeps `rs` only with a valid rate (own server on 8857).
+- The 現在 hold changed in v160: holding the number opens 速度; holding the lower 起 line / button edge, or a waiting 台,
+  still opens 起點 (v133/v143 hold tests cover that).
