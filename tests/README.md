@@ -29,3 +29,9 @@
 - `test_v161_pointer.py` — same long-press through pointer (mouse) events and keyboard Enter.
 - Note: in the emulated-touch tests, closing a keypad by resetting `modal=null` in JS can leave Chromium hit-testing stuck on
   <html>; the tests close keypads by tapping the dark area instead.
+
+## v162 (抄號 番茄 / 小番茄 size chips after a saved number)
+- `test_v162_tomato_size.py` — real touch taps on Android 412 and iPhone 390 (emulated in Chromium): pick 番茄 and tap every
+  size; save a tomato number with the item locked, then tap every size (chip must be selected, the saved lot must not change,
+  the next number is saved with the chosen size, also while the next number is partly typed); unlocked + recent lot selected;
+  lot-sheet size chips; 小番茄 大/中/小. Fails on v161 (24 checks), passes on v162.

@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v161';
+const APP_VERSION = 'v162';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -7077,7 +7077,12 @@ function cycleLotSize(id) {
 function setDraftSize(size) {
   const item = (itemTargetId && (state.lots.find((l) => l.id === itemTargetId)?.item)) || draftItem || '';
   const next = sizeLabel(size, item);
-  if (itemTargetId) {
+  /* v162: while an item is locked (連續抄同一品項) the 抄號 size chips show the draft size for the
+     NEXT number (see sizeLot where the 抄號 size chips are built), so a tap must change draftSize, not the size of the
+     lot just saved (itemTargetId, set automatically after every save). Before, after saving one
+     tomato, tapping L changed the saved lot's size while the chips kept showing M: 「按下去沒有反應」. */
+  const chipsShowDraft = !!(itemLocked && draftItem);
+  if (itemTargetId && !chipsShowDraft) {
     const lot = state.lots.find((l) => l.id === itemTargetId);
     if (lot && itemNeedsSize(lot.item || draftItem)) {
       const cur = normalizeSize(lot.size, lot.item || draftItem);
