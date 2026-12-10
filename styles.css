@@ -7713,3 +7713,6 @@ html.is-dragging .item-pick {
   border-radius: inherit;
 }
 .er-mark { white-space: nowrap; }
+
+/* v164: 包裝娃娃菜 grid button — two lines 包裝 / 娃娃菜. */
+.item-btn .lbl-brk { display: block; white-space: normal; overflow-wrap: normal; word-break: keep-all; }

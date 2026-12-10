@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v163';
+const APP_VERSION = 'v164';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -834,7 +834,7 @@ function renderItemPicker(half, opts) {
       const badge = shouldOpenVariants(crop, q) ? '<span class="var-n">▾</span>' : '';
       const need = needBadgeHtml([crop.l, crop.n]);
       parts.push(
-        `<button type="button" class="item-btn${on}${need.cls}${peelClass(crop.n)}" data-act="pick-crop" data-crop="${escapeHtml(crop.n)}" data-name="${escapeHtml(crop.l)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${escapeHtml(crop.l)}${badge}${need.html}</button>`
+        `<button type="button" class="item-btn${on}${need.cls}${peelClass(crop.n)}" data-act="pick-crop" data-crop="${escapeHtml(crop.n)}" data-name="${escapeHtml(crop.l)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${gridBtnLabelHtml(crop.l)}${badge}${need.html}</button>`
       );
     }
     if (q) {
@@ -1950,7 +1950,8 @@ const BULK_PEEL_CROP = {
   '高麗菜': 'paleGreen',
   '包心白菜': 'cream',
   '大白菜': 'cream',
-  '包裝娃娃菜': 'cream',
+  /* v164: own color (lemon #c8d14a), no longer the same cream as 大白菜 (top-right diagonal neighbour). Frank 12/11 「娃娃菜上色」. */
+  '包裝娃娃菜': 'lemon',
   '蘿蔔': 'white',
   '白蘿蔔': 'white',
   '胡蘿蔔': 'orange',
@@ -9823,6 +9824,13 @@ function restoreItemPickScroll() {
    button is reset first, measured in one pass, and the answer is remembered per
    (label, width, font), so a re-render with the same buttons costs almost nothing. */
 const itemFitCache = new Map();
+/* v164: 包裝娃娃菜 grid button shows the full name on two tidy lines 包裝 / 娃娃菜
+   (was 包裝娃娃 / 菜, or clipped). Only the 抄號/grid button label; textContent stays 包裝娃娃菜. */
+function gridBtnLabelHtml(label) {
+  if (label === '包裝娃娃菜') return '<span class="lbl-brk">包裝<br>娃娃菜</span>';
+  return escapeHtml(label);
+}
+
 function fitItemBtnLabels() {
   const btns = Array.from(document.querySelectorAll('.item-btn, .plan-pick'));
   if (!btns.length) return;
@@ -9860,6 +9868,18 @@ function fitItemBtnLabels() {
     }
     if (itemFitCache.size > 3000) itemFitCache.clear();
     itemFitCache.set(m.key, { size, ws: btn.style.whiteSpace || 'nowrap' });
+  }
+  /* v164: 包裝娃娃菜 button label is 「包裝<br>娃娃菜」. If it still spills out of the
+     button (narrow screen + large font), shrink only this button's font until the
+     two lines fit. Button size/position untouched. Frank 12/11. */
+  for (const btn of document.querySelectorAll('.item-btn .lbl-brk')) {
+    const b = btn.parentElement;
+    let size = parseFloat(getComputedStyle(b).fontSize) || 16;
+    let guard = 20;
+    while (guard-- > 0 && size > 9 && (b.scrollHeight > b.clientHeight + 0.5 || btn.scrollWidth > b.clientWidth - 2)) {
+      size -= 0.5;
+      b.style.fontSize = size + 'px';
+    }
   }
 }
 
