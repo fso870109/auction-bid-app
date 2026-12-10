@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v162';
+const APP_VERSION = 'v163';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -5914,7 +5914,7 @@ function markFlow(id) {
   lot.secondMarket = true;
   if (!startColumnFromLot(lot)) saveState();
   checkAlerts();
-  offerUndo(snap, withPlanToast(`流標・二市 ${lotLabel(lot)}`));
+  offerUndo(snap, withPlanToast(`流標 ${lotLabel(lot)}`));
   buzz(28);
   render();
 }
@@ -5929,7 +5929,39 @@ function cancelFlow(id) {
   lot.secondMarket = false;
   saveState();
   offerUndo(snap, `已取消流標 ${lotLabel(lot)}`);
+  buzz(24);
   render();
+}
+
+/* ---------- v163: hold a lot and slide DOWN = 流標 on / off ----------
+   Frank 12/10: 「只留流標，切換方式是直接按住該單品下滑」. The hold is the existing lot hold (HOLD_MS, 350 ms;
+   the cell grows and buzzes), because the lot list scrolls vertically: a quick slide still scrolls the list.
+   After the hold the lot follows the finger (as for moving it to another 台). Letting go with the finger
+   ≥ FLOW_SWIPE_PX below where it started, mostly vertical (|dy| ≥ 1.5 × |dx|) and still over the same 台,
+   toggles 流標 (pending → 流標, 流標 → pending). While sliding, the lifted row shows 「流標」 / 「取消流標」. */
+const FLOW_SWIPE_PX = 40;
+const FLOW_SWIPE_RATIO = 1.5;
+function flowSwipeIntent(ds, pt) {
+  if (!ds || ds.kind !== 'lot' || !pt) return null;
+  const dx = pt.x - ds.startX;
+  const dy = pt.y - ds.startY;
+  if (dy < FLOW_SWIPE_PX || dy < FLOW_SWIPE_RATIO * Math.abs(dx)) return null;
+  const col = columnAtPoint(pt.x, pt.y);
+  if (col && col.dataset.id !== ds.fromId) return null;
+  const lot = state.lots.find((l) => l.id === ds.id);
+  if (!lot) return null;
+  if (lot.status === 'flow') return 'cancel';
+  if (lot.status === 'pending') return 'mark';
+  return 'blocked';
+}
+function toggleFlowBySwipe(id, intent) {
+  if (intent === 'cancel') cancelFlow(id);
+  else if (intent === 'mark') markFlow(id);
+  else {
+    toast('已標到或沒標到的不能流標，先取消再試');
+    buzz([20, 40, 20]);
+    render();
+  }
 }
 
 function setLotQty(id, delta) {
@@ -8846,17 +8878,6 @@ function goToHere(id) {
   render();
 }
 
-function moveToSecond(id) {
-  const lot = state.lots.find((l) => l.id === id);
-  if (!lot) return;
-  const snap = snapshotLot(lot);
-  lot.secondMarket = true;
-  secondOpen = true;
-  saveState();
-  offerUndo(snap, `${lotLabel(lot)} 已轉二市`);
-  render();
-}
-
 function returnFromSecond(id) {
   const lot = state.lots.find((l) => l.id === id);
   if (!lot) return;
@@ -8864,7 +8885,7 @@ function returnFromSecond(id) {
   lot.secondMarket = false;
   if (lot.status === 'flow') lot.status = 'pending';
   saveState();
-  offerUndo(snap, `${lotLabel(lot)} 已移回`);
+  offerUndo(snap, lot.status === 'pending' && snap.status === 'flow' ? `已取消流標 ${lotLabel(lot)}` : `${lotLabel(lot)} 已移回`);
   render();
 }
 
@@ -9696,7 +9717,7 @@ function resultText() {
       if (w.length) lines.push(`  標到：${w.map(lotLabel).join('、')}（${w.length}）`);
       if (unmoved.length) lines.push(`  未搬：${unmoved.map(lotLabel).join('、')}（${unmoved.length}）`);
       if (x.length) lines.push(`  沒標到：${x.map(lotLabel).join('、')}（${x.length}）`);
-      if (flowG.length) lines.push(`  流標・二市：${flowG.map(lotLabel).join('、')}（${flowG.length}）`);
+      if (flowG.length) lines.push(`  流標：${flowG.map(lotLabel).join('、')}（${flowG.length}）`);
       if (over.length) lines.push(`  過號：${over.map(lotLabel).join('、')}（${over.length}）`);
       if (p.length) lines.push(`  未拍：${p.map(lotLabel).join('、')}（${p.length}）`);
       const musts = group.filter((l) => isUnauctionedMust(l));
@@ -9707,8 +9728,8 @@ function resultText() {
   const flowS = second.filter((l) => l.status === 'flow');
   const moved = second.filter((l) => l.status !== 'flow');
   if (second.length) {
-    lines.push('', `二市（${second.length}）`);
-    if (flowS.length) lines.push(`  流標・二市：${flowS.map(lotLabel).join('、')}（${flowS.length}）`);
+    lines.push('', moved.length ? `二市（${second.length}）` : `流標（${second.length}）`);
+    if (flowS.length) lines.push(`  流標：${flowS.map(lotLabel).join('、')}（${flowS.length}）`);
     for (const l of moved) {
       const why = l.status === 'lost' ? '沒標到轉入' : '過號轉入';
       lines.push(`  ${lotLabel(l)}　${machineNameOf(l)}（${why}）`);
@@ -9717,11 +9738,11 @@ function resultText() {
   if (won + lost + pending + passed + second.length === 0) lines.push('', '今天還沒有抄號。');
   else {
     let sum = `合計 標到 ${won}、沒標到 ${lost}`;
-    if (flowS.length) sum += `、流標・二市 ${flowS.length}`;
+    if (flowS.length) sum += `、流標 ${flowS.length}`;
     if (moved.length) sum += `、二市轉入 ${moved.length}`;
     if (passed) sum += `、過號 ${passed}`;
     sum += `、未拍 ${pending}`;
-    if (second.length) sum += `、二市 ${second.length}`;
+    if (moved.length) sum += `、二市 ${second.length}`;
     lines.push('', sum);
   }
   return lines.join('\n');
@@ -10938,7 +10959,7 @@ function renderLive() {
               const eta = lotEtaLabel(l, cur);
               const etaHtml = eta ? `<span class="eta-badge">${escapeHtml(eta)}</span>` : '';
               const movedMark = l.status === 'moved' ? '<span class="moved-mark">搬</span>' : '';
-              const er = l.secondMarket ? '<span class="er-mark">二</span>' : '';
+              const er = l.secondMarket ? `<span class="er-mark">${l.status === 'flow' ? '流' : '二'}</span>` : '';
               const sz = l.item && itemNeedsSize(l.item) ? sizeLabel(l.size, l.item) : '';
               const size = itemNeedsSize(l.item) && l.item
                 ? `<span class="size-badge${sz ? ' on s-' + sz : ' empty'}" data-act="cycle-size" data-id="${escapeHtml(l.id)}">${sz || '規'}</span>`
@@ -11015,7 +11036,7 @@ function renderLive() {
           <span><b>${won}</b>標到</span>
           ${unmovedPieces ? `<span class="unmoved-count"><b>${unmovedPieces}</b>未搬</span>` : ''}
           <span><b>${lost}</b>沒標到</span>
-          <span><b>${second.length}</b>二市</span>
+          <span><b>${second.length}</b>${second.every((l) => l.status === 'flow') ? '流標' : '二市'}</span>
         </div>
         ${half === 'fruit' && (state.machines.fruit || []).length < 2
           ? '<button type="button" class="live-sheet-btn" data-act="add-machine" data-half="fruit">＋第二台</button>'
@@ -11511,14 +11532,7 @@ function renderModal() {
       : '';
     const flowBtn = lot.status === 'flow'
       ? ''
-      : `<button type="button" class="action-btn flow hold-btn" data-act="mark-flow" data-hold="flow" data-id="${escapeHtml(lot.id)}">按住流標・二市</button>`;
-    const secondBtn = lot.status === 'flow'
-      ? ''
-      : lot.secondMarket
-        ? `<button type="button" class="action-btn" data-act="from-second" data-id="${escapeHtml(lot.id)}">移回（取消轉二市）</button>`
-        : isWon(lot)
-          ? ''
-          : `<button type="button" class="action-btn" data-act="to-second" data-id="${escapeHtml(lot.id)}">轉二市</button>`;
+      : `<button type="button" class="action-btn flow" data-act="mark-flow" data-id="${escapeHtml(lot.id)}">流標</button>`;
     const qty = lotQty(lot);
     return `<div class="overlay" data-act="modal-cancel">
       <div class="sheet action-sheet" data-stop="1">
@@ -11552,7 +11566,6 @@ function renderModal() {
           ).join('')}
         </div>
         <button type="button" class="action-btn go-here-btn" data-act="go-here" data-id="${escapeHtml(lot.id)}">設為現在進度</button>
-        ${secondBtn}
         <button type="button" class="action-btn danger" data-act="del-lot-live" data-id="${escapeHtml(lot.id)}">刪除</button>
         <button type="button" class="btn" style="width:100%;margin-top:8px" data-act="modal-cancel">取消</button>
       </div>
@@ -11631,25 +11644,26 @@ function renderModal() {
     const allToday = state.lots.filter((l) => l.day === state.day);
     const won = allToday.filter((l) => isWon(l)).length;
     const lost = allToday.filter((l) => l.status === 'lost').length;
+    const onlyFlow = second.every((l) => l.status === 'flow'); // v163: older 轉二市 lots keep the 二市 wording
     const list = second.length
       ? second.map((l) => {
-          const tag = l.status === 'flow' ? '流標・二市' : (l.status === 'lost' ? '沒標到轉入' : '過號轉入');
+          const tag = l.status === 'flow' ? '流標' : (l.status === 'lost' ? '沒標到轉入' : '過號轉入');
           return `<div class="second-item">
             <div>
               <div class="ln">${lotLabelHtml(l)}</div>
               <div class="meta">${escapeHtml(machineNameOf(l))}　${escapeHtml(tag)}</div>
             </div>
-            <button type="button" class="btn-here" data-act="from-second" data-id="${escapeHtml(l.id)}">移回</button>
+            <button type="button" class="btn-here" data-act="from-second" data-id="${escapeHtml(l.id)}">${l.status === 'flow' ? '取消流標' : '移回'}</button>
           </div>`;
         }).join('')
-      : '<div class="empty-hint">還沒有轉到二市的貨</div>';
+      : `<div class="empty-hint">${onlyFlow ? '還沒有流標的貨' : '還沒有轉到二市的貨'}</div>`;
     return `<div class="overlay" data-act="modal-cancel">
       <div class="sheet second-sheet" data-stop="1">
-        <h3>二市與今日摘要</h3>
+        <h3>${onlyFlow ? '流標與今日摘要' : '二市與今日摘要'}</h3>
         <div class="live-counts sheet-counts">
           <span><b>${won}</b>標到</span>
           <span><b>${lost}</b>沒標到</span>
-          <span><b>${second.length}</b>二市</span>
+          <span><b>${second.length}</b>${onlyFlow ? '流標' : '二市'}</span>
         </div>
         <div class="second-list">${list}</div>
         <div class="share-row" style="margin-top:12px">
@@ -12165,10 +12179,6 @@ function onClick(e) {
       modal = null;
       goToHere(btn.dataset.id);
       break;
-    case 'to-second':
-      modal = modal?.type === 'second-sheet' ? modal : null;
-      moveToSecond(btn.dataset.id);
-      break;
     case 'from-second':
       if (modal?.type === 'lot-actions') modal = null;
       returnFromSecond(btn.dataset.id);
@@ -12268,8 +12278,8 @@ function onClick(e) {
       render();
       break;
     case 'mark-flow':
-      if (ignoreHoldClick) { ignoreHoldClick = false; break; }
-      toast('按住不放才會流標');
+      modal = null;
+      markFlow(btn.dataset.id);
       break;
     case 'cancel-flow':
       modal = null;
@@ -13127,10 +13137,21 @@ function moveLotDrag(pt) {
     g.style.top = pt.y - dragState.grabY + 'px';
   }
   const col = columnAtPoint(pt.x, pt.y);
+  const intent = flowSwipeIntent(dragState, pt);
+  if (g) {
+    const cue = intent === 'mark' ? '流標' : intent === 'cancel' ? '取消流標' : '';
+    if (cue) {
+      if (g.getAttribute('data-cue') !== cue) { g.setAttribute('data-cue', cue); buzz(10); }
+      g.classList.add('flow-cue');
+    } else {
+      g.removeAttribute('data-cue');
+      g.classList.remove('flow-cue');
+    }
+  }
   document.querySelectorAll('.live-col.drop-target').forEach((el) => {
-    if (el !== col) el.classList.remove('drop-target');
+    if (el !== col || intent) el.classList.remove('drop-target');
   });
-  if (col) col.classList.add('drop-target');
+  if (col && !intent) col.classList.add('drop-target');
 }
 
 function endLotDrag(pt) {
@@ -13142,8 +13163,13 @@ function endLotDrag(pt) {
   const y = pt && pt.y != null ? pt.y : dragState.lastY;
   const col = columnAtPoint(x, y);
   const machineId = col?.dataset.id || col?.querySelector('.live-col-list')?.dataset.id;
+  const intent = moved ? flowSwipeIntent(dragState, { x, y }) : null;
   cleanupDrag();
-  if (moved && machineId && machineId !== fromId) {
+  /* the click that may follow the lift must not count, but a stale flag must not eat the next tap either */
+  setTimeout(() => { if (!dragState) ignoreLotClick = false; }, 450);
+  if (intent) {
+    toggleFlowBySwipe(id, intent);
+  } else if (moved && machineId && machineId !== fromId) {
     moveLotToMachine(id, machineId);
   } else if (!moved) {
     openLotActions(id);
@@ -13243,12 +13269,6 @@ function armHoldFill(btn, ms) {
 function performHoldAction(act, btn) {
   if (act === 'clear') {
     clearDraft();
-    return;
-  }
-  if (act === 'flow') {
-    const id = btn && btn.dataset.id;
-    modal = null;
-    if (id) markFlow(id);
     return;
   }
   if (act === 'set-start') {
@@ -13447,7 +13467,6 @@ function onPressEnd(e, pt) {
     if (!done) {
       ignoreHoldClick = true;
       if (act === 'jump-next') toast('按住不放才會跳，號碼在『起始』裡改');
-      else if (act === 'flow') toast('按住不放才會流標');
     }
     cancelPress();
     return;

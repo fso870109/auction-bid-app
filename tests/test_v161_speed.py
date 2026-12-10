@@ -67,7 +67,7 @@ with sync_playwright() as p:
     # =========================== A. automatic speed (logic, mocked clock) ===========================
     print('== A auto speed')
     pg = phone(b, lotsPerMin=4)
-    ok('A is v161', pg.evaluate('APP_VERSION') == 'v161', pg.evaluate('APP_VERSION'))
+    ok('A is v161+', int(pg.evaluate('APP_VERSION')[1:]) >= 161, pg.evaluate('APP_VERSION'))
     T0 = int(time.time() * 1000)
     def enter(mid, n, t):
         pg.evaluate(f"()=>{{setAuctionNow({t}); setCurrent('{mid}','{n}');}}")

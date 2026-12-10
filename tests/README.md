@@ -35,3 +35,11 @@
   size; save a tomato number with the item locked, then tap every size (chip must be selected, the saved lot must not change,
   the next number is saved with the chosen size, also while the next number is partly typed); unlocked + recent lot selected;
   lot-sheet size chips; 小番茄 大/中/小. Fails on v161 (24 checks), passes on v162.
+
+## v163 (流標: hold a lot and slide down)
+- `test_v163_flow_swipe.py` — hold ~350 ms on a lot in 拍賣中 and slide down ≥ 40 px (mostly vertical, same 台) toggles 流標 on/off
+  (cue on the lifted row, undo toast, vibration); a quick slide without hold still scrolls the list; slide up / short / diagonal do
+  nothing; tap still cycles; first tap after a swipe still works; long-press (no move) opens the sheet, which has one plain 流標 /
+  取消流標 button and no 轉二市 / 移回 / 按住; dragging to another 台 still moves the lot; old secondMarket lots still listed.
+  Android 412 + iPhone 390 (emulated), plus the mouse path. Screenshots: `/workspace/auction-bid-app-notes/v163-shots/`.
+- v160/v161 speed tests now check the version with `>=`.

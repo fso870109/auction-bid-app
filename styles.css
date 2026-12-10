@@ -7687,3 +7687,29 @@ html.is-dragging .item-pick {
   .speed-strip-name { white-space: normal; }
 }
 @media (min-width: 301px) { .speed-strip-moderow { display: none; } }
+
+/* v163: hold a lot and slide down = 流標 on/off. The lifted row says what will happen when you let go. */
+.lot-ghost.flow-cue {
+  border-color: var(--blue, #3cb4e6);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.6), 0 0 0 2px var(--blue, #3cb4e6);
+}
+.lot-cell.lot-ghost.flow-cue::after {
+  content: attr(data-cue);
+  position: absolute;
+  inset: 0;
+  left: 0; right: 0; top: 0; bottom: 0;
+  height: auto;
+  opacity: 1;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 28, 38, 0.97);
+  color: #9ad4ea;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  border-radius: inherit;
+}
+.er-mark { white-space: nowrap; }
