@@ -30,13 +30,15 @@ with sync_playwright() as p:
         ok(f'{tag} 芥菜 sheet back to v146', sh==['不指定品種','大芥菜','翡翠娃娃菜','芥菜仁','小芥菜'], sh)
         pg.evaluate("()=>{variantPick=null; render();}")
         # tap the button with a number → saved as 包裝娃娃菜 on 第一台
-        pg.evaluate("()=>{state.lots=[]; draftNum='1012'; render();}")
+        # v165 (Frank 12/11 「包裝娃娃菜是在3開頭」): 包裝娃娃菜 號段 is 3xxx like 水菜, so the
+        # number is 3012 (was 1012) and the 防呆 expectations are swapped.
+        pg.evaluate("()=>{state.lots=[]; draftNum='3012'; render();}")
         pg.evaluate("()=>[...document.querySelectorAll('.note-screen .item-btn')].find(b=>b.dataset.name==='包裝娃娃菜').click()"); pg.wait_for_timeout(400)
         if not pg.evaluate("()=>state.lots.length"): pg.evaluate("()=>saveLot()"); pg.wait_for_timeout(300)
         lot=pg.evaluate("()=>state.lots.map(l=>[l.number,l.machineId,l.item])")
-        ok(f'{tag} 1012 + 包裝娃娃菜 saved on 第一台・大宗', lot and lot[-1]==[1012,'m1','包裝娃娃菜'], lot)
-        ok(f'{tag} 防呆 quiet for 1012 包裝娃娃菜', pg.evaluate("()=>lotRangeIssue(state.lots[state.lots.length-1])")==None)
-        ok(f'{tag} 防呆 flags 3012 包裝娃娃菜 (大宗 = 1 開頭)', pg.evaluate("()=>!!lotRangeIssue({id:'q',number:3012,machineId:'m2',half:'morning',day:state.day,item:'包裝娃娃菜',status:'pending'})"))
+        ok(f'{tag} 3012 + 包裝娃娃菜 saved on 第二台・水菜', lot and lot[-1]==[3012,'m2','包裝娃娃菜'], lot)
+        ok(f'{tag} 防呆 quiet for 3012 包裝娃娃菜 (v165: 3 開頭)', pg.evaluate("()=>lotRangeIssue(state.lots[state.lots.length-1])")==None)
+        ok(f'{tag} 防呆 flags 1012 包裝娃娃菜 (v165: 號段 3 開頭)', pg.evaluate("()=>!!lotRangeIssue({id:'q',number:1012,machineId:'m1',half:'morning',day:state.day,item:'包裝娃娃菜',status:'pending'})"))
         cats=pg.evaluate("()=>[planCategoryOf('包裝娃娃菜'),planCategoryOf('大白菜'),planCategoryOf('芥菜-包裝娃娃菜')]")
         ok(f'{tag} 備註分區 = 大白菜\'s (大宗), v147 name too', cats[0]==cats[1]==cats[2] and cats[0] in ('大宗','bulk'), cats)
         # a v147 lot / 備註 saved as 芥菜-包裝娃娃菜

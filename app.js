@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v164';
+const APP_VERSION = 'v165';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -792,8 +792,10 @@ function renderItemPicker(half, opts) {
   let crops = visibleCrops(h, q);
   const leadGroup = (!inSheet && !String(q || '').trim()) ? itemLeadGroup(h) : '';
   if (leadGroup) {
-    crops = crops.filter((c) => c.g === leadGroup);
-    customs = customs.filter((n) => { const c = findCrop(n); return c && c.g === leadGroup; });
+    crops = crops.filter((c) => cropRangeGroup(c) === leadGroup);
+    customs = customs.filter((n) => { const c = findCrop(n); return c && cropRangeGroup(c) === leadGroup; });
+    /* v165: a 號段-override button (包裝娃娃菜) shows under the 3 開頭 list's own heading. */
+    crops = crops.map((c) => (RANGE_GROUP_OVERRIDE[c.n] && c.g !== leadGroup) ? Object.assign({}, c, { rangeHdr: leadGroup }) : c);
   }
   if (!inSheet) {
     const key = h + '|' + leadGroup;
@@ -815,9 +817,10 @@ function renderItemPicker(half, opts) {
 
   let lastGroup = null;
   for (const crop of crops) {
-    if (crop.g !== lastGroup) {
-      lastGroup = crop.g;
-      parts.push(`<div class="item-group-h">${escapeHtml(crop.g)}</div>`);
+    const hdr = crop.rangeHdr || crop.g;
+    if (hdr !== lastGroup) {
+      lastGroup = hdr;
+      parts.push(`<div class="item-group-h">${escapeHtml(hdr)}</div>`);
     }
     if (crop.promo) {
       const on = active === crop.l || active === crop.n ? ' on' : '';
@@ -4740,7 +4743,7 @@ function lotRangeIssue(lot) {
     const want = [...hm.digits].sort().join(' 或 ');
     return { title: `貨號通常是 ${want} 位數`, expect: `你打的是 ${typed}（${k.digits} 位）`, typed, want: `${want} 位數` };
   }
-  const g = lot.item ? cropGroupOfName(lot.item) : '';
+  const g = lot.item ? rangeGroupOfName(lot.item) : '';
   const hasGroup = !!g && g !== '其他';
   const allowed = hasGroup ? (hm.groups[g] || (hm.all.size ? hm.all : null)) : null;
   if (allowed) {
@@ -4844,7 +4847,7 @@ function rangeFixCandidates(lot, issue) {
     const dup = today.find((l) => l.number === num) || (state.lots || []).find((l) => l.id !== lot.id && l.day === lot.day && l.number === num);
     const lead = d;
     const busy = today.filter((l) => String(l.number).charAt(0) === lead && String(l.number).length === typed.length
-      && (!grp || (l.item && cropGroupOfName(l.item) === grp))).length;
+      && (!grp || (l.item && rangeGroupOfName(l.item) === grp))).length;
     out.push({ num, dup: dup || null, busy, mid: routeFixedNumber(lot, num, issue.machineIds) });
   }
   out.sort((a, b) => (a.dup ? 1 : 0) - (b.dup ? 1 : 0) || b.busy - a.busy || a.num - b.num);
@@ -9428,6 +9431,20 @@ function maybeRollAuctionDay() {
 function cropGroupOfName(name) {
   const crop = findCrop(name);
   return (crop && crop.g) || '其他';
+}
+
+/* v165 (Frank 12/11 「包裝娃娃菜是在3開頭」): 包裝娃娃菜 keeps its 大宗 grid place next to
+   大白菜 (g stays 大宗), but its 號段 is 3xxx like 水菜. Only the 號碼防呆 and the 上半場
+   抄號 list filter by 1 / 3 開頭 use this 號段 group; 備註 分區, 統計 and colours keep g. */
+const RANGE_GROUP_OVERRIDE = { '包裝娃娃菜': '水菜' };
+function cropRangeGroup(crop) {
+  if (!crop) return '';
+  return RANGE_GROUP_OVERRIDE[crop.n] || crop.g || '';
+}
+function rangeGroupOfName(name) {
+  const crop = findCrop(name);
+  if (!crop) return '其他';
+  return RANGE_GROUP_OVERRIDE[crop.n] || crop.g || '其他';
 }
 
 function groupRankForSummary(g) {

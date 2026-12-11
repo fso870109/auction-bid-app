@@ -22,8 +22,13 @@ with sync_playwright() as p:
     for name,reg,num in cases:
         setnum(pg,reg,num); r=pg.evaluate(LIST)
         want='大宗' if (num or reg).startswith('1') else '水菜'
-        exp=full['bulk'] if want=='大宗' else full['leafy']
-        ok(f'{name}: only {want}, same order as before', r['groups']==[want] and r['names']==exp and r['heads']==[want], [r['groups'],r['heads'],r['names'][:5]])
+        # v165 (Frank 12/11 「包裝娃娃菜是在3開頭」): 包裝娃娃菜 (button group stays 大宗) follows the
+        # 3 開頭 list: shown first in the 3 開頭 / 3 區 list, not in the 1 開頭 / 1 區 list.
+        if want=='大宗':
+            exp=[n for n in full['bulk'] if n!='包裝娃娃菜']; wgroups=['大宗']
+        else:
+            exp=['包裝娃娃菜']+list(full['leafy']); wgroups=['大宗','水菜']
+        ok(f'{name}: only {want}, same order as before', r['groups']==wgroups and r['names']==exp and r['heads']==[want], [r['groups'],r['heads'],r['names'][:5]])
     for name,reg,num in [('typed 2','','2'),('typed 5','','5')]:
         setnum(pg,reg,num); r=pg.evaluate(LIST)
         ok(f'{name}: full list kept', r['groups']==['大宗','水菜'] and len(r['names'])==len(none['names']), r['groups'])

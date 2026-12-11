@@ -28,7 +28,7 @@ with sync_playwright() as p:
         tag=f'{w}@{int(fs*100)}'
         pg=open_page(b,w,fs,base_state('morning'),url=URL,h=844)
         errs=[]; pg.on('pageerror',lambda e: errs.append(str(e)))
-        if w==412: ok('version v164', pg.evaluate('APP_VERSION')=='v164', pg.evaluate('APP_VERSION'))
+        if w==412: ok('version v164+', int(pg.evaluate('APP_VERSION')[1:])>=164, pg.evaluate('APP_VERSION'))
         i=pg.evaluate(INFO)
         ok(f'{tag} 包裝娃娃菜 has its own peel color (lemon)', 'peel-lemon' in i['cls'] and i['color']=='rgb(200, 209, 74)', [i['cls'],i['color']])
         ok(f'{tag} color differs from all 4 neighbours (大白菜/白蘿蔔/胡蘿蔔/高麗菜)', all(v!=i['color'] for v in i['nb'].values()), i['nb'])
