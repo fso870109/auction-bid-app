@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v165';
+const APP_VERSION = 'v166';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -12984,7 +12984,37 @@ function itemSectionButtons(btn) {
   const pick = btn && btn.closest('.item-pick');
   const group = btn && btn.dataset.group;
   if (!pick || !group) return [];
-  return [...pick.querySelectorAll('button.item-btn')].filter((el) => el.dataset.group === group);
+  const same = [...pick.querySelectorAll('button.item-btn')].filter((el) => el.dataset.group === group);
+  /* v166: in the 上半場 list filtered to 3 開頭, 包裝娃娃菜 (data-group 大宗) is the only 大宗
+     button among 水菜. Drag it within the buttons shown there, like any other button. */
+  if (same.length < 2 && isRangeOverrideBtn(btn)) {
+    const shown = shownPickButtons(pick);
+    if (shown.length > 1 && shown.includes(btn)) return shown;
+  }
+  return same;
+}
+
+function isRangeOverrideBtn(btn) {
+  const name = btn && (btn.dataset.name || '');
+  if (!name || typeof RANGE_GROUP_OVERRIDE === 'undefined') return false;
+  const crop = findCrop(name);
+  return !!(crop && RANGE_GROUP_OVERRIDE[crop.n] && RANGE_GROUP_OVERRIDE[crop.n] !== crop.g);
+}
+
+function shownPickButtons(pick) {
+  return [...pick.querySelectorAll('button.item-btn:not(.item-add):not(.custom)')].filter((el) => el.dataset.group && el.dataset.group !== '自己輸入');
+}
+
+/* v166: 包裝娃娃菜 was dropped among the 水菜 buttons of the 3 開頭 list. Keep the saved 大宗
+   order (the full list), and put 包裝娃娃菜 at the same slot number it was dropped in. */
+function saveRangeOverrideDrop(half, group, btn, shownNames) {
+  const name = btn.dataset.name || (btn.textContent || '').trim();
+  const slot = shownNames.indexOf(name);
+  if (slot < 0) return;
+  const full = visibleCrops(half, '').filter((c) => (c.g || '') === group && !c.promo && !isHiddenGridParent(c)).map((c) => c.l);
+  const rest = full.filter((n) => n !== name);
+  rest.splice(Math.min(slot, rest.length), 0, name);
+  setItemOrder(half, group, rest);
 }
 
 function flipItemPick(pick, mutate) {
@@ -13120,8 +13150,13 @@ function endItemDrag(pt) {
     return;
   }
   const orderBtn = btn && btn.isConnected ? btn : document.querySelector('.item-pick button.item-btn[data-group="' + CSS.escape(group) + '"]');
-  const names = itemSectionButtons(orderBtn || btn).map((el) => el.dataset.name || (el.textContent || '').trim()).filter(Boolean);
-  if (names.length && group) {
+  const section = itemSectionButtons(orderBtn || btn);
+  const names = section.map((el) => el.dataset.name || (el.textContent || '').trim()).filter(Boolean);
+  const mixed = isRangeOverrideBtn(btn) && section.some((el) => el.dataset.group !== group);
+  if (names.length && group && mixed) {
+    saveRangeOverrideDrop(half, group, btn, names);
+    saveState();
+  } else if (names.length && group) {
     setItemOrder(half, group, names);
     saveState();
   }

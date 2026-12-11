@@ -33,7 +33,7 @@ with sync_playwright() as p:
         tag=f'{w}@{int(fs*100)}'
         pg=open_page(b,w,fs,base_state('morning'),url=URL,h=844)
         errs=[]; pg.on('pageerror',lambda e: errs.append(str(e)))
-        if w==412: ok('version v165', pg.evaluate('APP_VERSION')=='v165', pg.evaluate('APP_VERSION'))
+        if w==412: ok('version v165+', int(pg.evaluate('APP_VERSION')[1:])>=165, pg.evaluate('APP_VERSION'))
         i=pg.evaluate(ISS)
         ok(f'{tag} 防呆 quiet: 3012 / 3300 / 3600 包裝娃娃菜', i['b3012'] is None and i['b3300'] is None and i['b3600'] is None, i)
         ok(f'{tag} 防呆 warns 1012 包裝娃娃菜 as 水菜 3 開頭 (same as 小白菜)', i['b1012']==i['leaf1012'] and i['b1012'] and '3000' in i['b1012'], i)
