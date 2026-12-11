@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v167';
+const APP_VERSION = 'v168';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -10420,9 +10420,26 @@ function patchLiveMain(main, prev, next, grabColors) {
   return true;
 }
 
+/* v168 (iPhone): a re-render while a finger is holding / dragging a lot or an item button swaps the
+   element the touch started on. iOS (and every browser) then stops delivering that touch's move / end
+   events to `document`, so the hold never arms or the drag never ends. Hold the render back until the
+   press is over (at most 6 s, so a lost touchend can never freeze the screen), then run it once. */
+let renderDeferred = false;
+function pressNeedsStableDom() {
+  if (dragState) return true;
+  if (!pressOrigin || Date.now() - (pressOrigin.t || 0) > 6000) return false;
+  if (pressOrigin.varArmed) return true;
+  return !!(longPressTimer && (pressOrigin.cell || pressOrigin.itemBtn || pressOrigin.itemVarBtn || pressOrigin.colEl));
+}
+function flushDeferredRender() {
+  if (!renderDeferred) return;
+  setTimeout(() => { if (renderDeferred && !pressNeedsStableDom()) { renderDeferred = false; render(); } }, 0);
+}
 function render() {
   const app = document.getElementById('app');
   if (!app) return;
+  if (pressNeedsStableDom()) { renderDeferred = true; return; }
+  renderDeferred = false;
   if (state && state.tab === 'live' && !showSettings && !paddleOpen && document.querySelector('.live-col-list') && !liveAnchorPinned) {
     captureLiveAnchors();
   }
@@ -12937,9 +12954,12 @@ function clearPressTimers() {
   longPressTimer = null;
   clearTimeout(armTimer);
   armTimer = null;
+  flushDeferredRender();
 }
 
 function cancelPress() {
+  /* flush after pressOrigin is cleared */
+  setTimeout(flushDeferredRender, 0);
   if (pressOrigin?.varArmed) disarmVarHold();
   if (pressOrigin?.cell) pressOrigin.cell.classList.remove('armed');
   if (pressOrigin?.recent) pressOrigin.recent.classList.remove('armed');
@@ -12973,6 +12993,7 @@ function cleanupDrag() {
     try { capEl.releasePointerCapture(dragState.pointerId); } catch { /* ignore */ }
   }
   dragState = null;
+  flushDeferredRender();
 }
 
 function columnAtPoint(x, y) {
@@ -13116,6 +13137,7 @@ function flipItemPick(pick, mutate) {
 
 function startItemDrag(pt, btn) {
   if (dragState || !btn || !btn.isConnected) return;
+  clearIosSelection();
   clearPressTimers();
   ignoreItemClick = true;
   const rect = btn.getBoundingClientRect();
@@ -13236,8 +13258,15 @@ function endItemDrag(pt) {
   }
 }
 
+function clearIosSelection() {
+  /* iOS may show a text-selection loupe / callout after a long press; drop it as the drag starts */
+  try { const sel = window.getSelection && window.getSelection(); if (sel && sel.rangeCount) sel.removeAllRanges(); } catch { /* ignore */ }
+  try { const a = document.activeElement; if (a && a !== document.body && /^(BUTTON|A)$/.test(a.tagName) && a.blur) a.blur(); } catch { /* ignore */ }
+}
+
 function startLotDrag(pt, cell, id) {
   if (dragState) return;
+  clearIosSelection();
   clearPressTimers();
   ignoreLotClick = true;
   const rect = cell.getBoundingClientRect();
@@ -13447,7 +13476,7 @@ function onPressStart(e, pt) {
   clearPressTimers();
   if (dragState) cleanupDrag();
   const target = e.target && e.target.nodeType === 1 ? e.target : document.elementFromPoint(pt.x, pt.y);
-  pressOrigin = { x: pt.x, y: pt.y, pointerCap: e.pointerId };
+  pressOrigin = { x: pt.x, y: pt.y, pointerCap: e.pointerId, t: Date.now() };
   const stepBtn = target && target.closest && target.closest('.cur-step[data-act="bump"]'); // v161
   const holdBtn = stepBtn || (target && target.closest && target.closest('[data-hold]'));
   if (holdBtn && !target.closest('.del')) {
@@ -13653,6 +13682,26 @@ function onTouchStart(e) {
     return;
   }
   onPressStart(e, eventPoint(e));
+  bindTouchTargetRelay(e);
+}
+/* v168 (iPhone): touch events always go to the element the finger first touched. If a render still
+   detaches that element mid-press, they no longer bubble to `document`; relay them from the element
+   itself (only while it is detached, so a normal press is never handled twice). */
+function bindTouchTargetRelay(e) {
+  const t = e.target;
+  if (!t || t.nodeType !== 1 || !t.addEventListener) return;
+  if (!(pressOrigin && (pressOrigin.cell || pressOrigin.itemBtn || pressOrigin.itemVarBtn || pressOrigin.colEl))) return;
+  const off = () => {
+    t.removeEventListener('touchmove', mv, true);
+    t.removeEventListener('touchend', en, true);
+    t.removeEventListener('touchcancel', cn, true);
+  };
+  const mv = (ev) => { if (!t.isConnected) onTouchMove(ev); };
+  const en = (ev) => { const was = !t.isConnected; off(); if (was) onTouchEnd(ev); };
+  const cn = (ev) => { const was = !t.isConnected; off(); if (was) onTouchCancel(ev); };
+  t.addEventListener('touchmove', mv, { passive: false, capture: true });
+  t.addEventListener('touchend', en, { passive: false, capture: true });
+  t.addEventListener('touchcancel', cn, { passive: true, capture: true });
 }
 
 function onTouchMove(e) {

@@ -7749,3 +7749,32 @@ html.is-dragging .item-pick {
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* v168 (iPhone / home-screen PWA): no long-press callout, text-selection loupe or tap flash on anything
+   that can be held or dragged; a lifted (armed / dragging) element and the ghosts take no browser gesture. */
+.lot-cell,
+.lot-cell *,
+.item-btn,
+.item-btn *,
+.live-col-head,
+.live-col-head *,
+.lot-ghost,
+.lot-ghost *,
+.item-drag-ghost,
+.item-drag-ghost *,
+.col-ghost,
+.col-ghost *,
+.qty-swipe-badge {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.lot-cell.armed,
+.lot-cell.dragging,
+.item-btn.dragging,
+.lot-ghost,
+.item-drag-ghost,
+.col-ghost {
+  touch-action: none;
+}
