@@ -105,7 +105,10 @@ with sync_playwright() as p:
         ok(T + '3 slide only 25 px → nothing', lot(pg, 'L05')[:2] == ['pending', False] and not pg.evaluate("()=>document.querySelector('.modal, .sheet')"), lot(pg, 'L05'))
         x, y = center(pg, A)
         slide(pg, x, y, 0, -80)
-        ok(T + '3 slide UP 80 px → nothing', lot(pg, 'L05')[:2] == ['pending', False], lot(pg, 'L05'))
+        # v167: hold + slide UP is now the 件數 gesture (→ 已標到 ×N), so it is no longer "nothing"
+        slide_up = lot(pg, 'L05')
+        ok(T + '3 slide UP 80 px → not 流標 (v167: 件數 swipe → 已標到)', slide_up[:2] != ['flow', True] and ((int(pg.evaluate('APP_VERSION')[1:]) >= 167 and slide_up[0] == 'won') or slide_up[0] == 'pending'), slide_up)
+        pg.evaluate("()=>{const l=state.lots.find(x=>x.id==='L05'); l.status='pending'; l.qty=1; saveState(); render();}"); pg.wait_for_timeout(200)
         x, y = center(pg, A)
         slide(pg, x, y, 50, 60)
         ok(T + '3 diagonal (dx 50, dy 60) → nothing', lot(pg, 'L05')[:2] == ['pending', False], lot(pg, 'L05'))

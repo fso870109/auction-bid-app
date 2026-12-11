@@ -7716,3 +7716,36 @@ html.is-dragging .item-pick {
 
 /* v164: 包裝娃娃菜 grid button — two lines 包裝 / 娃娃菜. */
 .item-btn .lbl-brk { display: block; white-space: normal; overflow-wrap: normal; word-break: keep-all; }
+
+/* v167: 件數 swipe — big floating number near the finger, and ×N on the lot cell. */
+.qty-swipe-badge {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  min-width: 112px;
+  padding: 6px 18px 10px;
+  border-radius: 22px;
+  background: #157a30;
+  border: 4px solid #b9f5c6;
+  color: #fff;
+  font-size: 76px;
+  font-weight: 900;
+  line-height: 1.05;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+}
+.lot-cell .qty-mark {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  z-index: 2;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1.2;
+  color: #fff3a0;
+  white-space: nowrap;
+  pointer-events: none;
+}

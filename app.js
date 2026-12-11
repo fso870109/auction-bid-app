@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v166';
+const APP_VERSION = 'v167';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -5958,6 +5958,73 @@ function flowSwipeIntent(ds, pt) {
   if (lot.status === 'pending') return 'mark';
   return 'blocked';
 }
+/* v167 (T-65, Frank 12/11): hold a lot (~350 ms, same arming as 流標) and slide UP to record
+   件數 in one motion. Mirror of the 流標 swipe: ≥ FLOW_SWIPE_PX upward, mostly vertical
+   (|dy| ≥ 1.5 × |dx|), still over the same 台. The floating number starts at 1 and goes up 1
+   for every QTY_SWIPE_STEP px of upward travel (max 30); sliding back down lowers it, never below 1. */
+const QTY_SWIPE_STEP = 24;
+const QTY_SWIPE_MAX = 30;
+function qtySwipeIntent(ds, pt) {
+  if (!ds || ds.kind !== 'lot' || !pt) return false;
+  const dx = pt.x - ds.startX;
+  const dy = pt.y - ds.startY;
+  if (-dy < FLOW_SWIPE_PX || -dy < FLOW_SWIPE_RATIO * Math.abs(dx)) return false;
+  const col = columnAtPoint(pt.x, pt.y);
+  if (col && col.dataset.id !== ds.fromId) return false;
+  return true;
+}
+function qtySwipeValue(ds, pt) {
+  const up = Math.max(0, ds.startY - pt.y);
+  return Math.max(1, Math.min(QTY_SWIPE_MAX, 1 + Math.floor(up / QTY_SWIPE_STEP)));
+}
+function showQtySwipeBadge(pt, n) {
+  let el = document.getElementById('qty-swipe-badge');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'qty-swipe-badge';
+    el.className = 'qty-swipe-badge';
+    el.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(el);
+  }
+  if (el.textContent !== '×' + n) {
+    el.textContent = '×' + n;
+    if (el.dataset.n) buzz(8);
+  }
+  el.dataset.n = String(n);
+  const w = el.offsetWidth || 120;
+  const h = el.offsetHeight || 110;
+  let left = pt.x - w / 2;
+  let top = pt.y - h - 36;
+  if (top < 6) top = pt.y + 40;
+  /* keep the whole number on screen even when the finger is near (or past) the top edge */
+  top = Math.max(6, Math.min(window.innerHeight - h - 6, top));
+  left = Math.max(6, Math.min(window.innerWidth - w - 6, left));
+  el.style.left = left + 'px';
+  el.style.top = top + 'px';
+}
+function hideQtySwipeBadge() {
+  const el = document.getElementById('qty-swipe-badge');
+  if (el) el.remove();
+}
+function applyQtySwipe(id, n) {
+  if (typeof pinLiveLot === 'function') pinLiveLot(id);
+  const lot = state.lots.find((l) => l.id === id);
+  if (!lot) return;
+  requestLotColorAnim();
+  const snap = snapshotLot(lot);
+  lot.qty = Math.max(1, Math.min(QTY_SWIPE_MAX, n));
+  if (lot.status !== 'won' && lot.status !== 'moved') {
+    lot.status = 'won';
+    lot.secondMarket = false;
+  }
+  rememberBoughtLots(state.lots);
+  if (!startColumnFromLot(lot)) saveState();
+  checkAlerts();
+  offerUndo(snap, withPlanToast(`已標到 ${lotLabel(lot)} ×${lot.qty}`));
+  buzz(24);
+  render();
+}
+
 function toggleFlowBySwipe(id, intent) {
   if (intent === 'cancel') cancelFlow(id);
   else if (intent === 'mark') markFlow(id);
@@ -10996,6 +11063,7 @@ function renderLive() {
               const eta = lotEtaLabel(l, cur);
               const etaHtml = eta ? `<span class="eta-badge">${escapeHtml(eta)}</span>` : '';
               const movedMark = l.status === 'moved' ? '<span class="moved-mark">搬</span>' : '';
+              const qtyMark = lotQty(l) > 1 ? `<span class="qty-mark">×${lotQty(l)}</span>` : '';
               const er = l.secondMarket ? `<span class="er-mark">${l.status === 'flow' ? '流' : '二'}</span>` : '';
               const sz = l.item && itemNeedsSize(l.item) ? sizeLabel(l.size, l.item) : '';
               const size = itemNeedsSize(l.item) && l.item
@@ -11012,6 +11080,7 @@ function renderLive() {
                     ${movedMark}
                   </span>
                 </span>
+                ${qtyMark}
                 <span class="cell-main">
                   <span class="cell-top">
                     ${lotNumHtml(l, { edit: true, numClass: 'cell-num' })}
@@ -13210,6 +13279,16 @@ function moveLotDrag(pt) {
   }
   const col = columnAtPoint(pt.x, pt.y);
   const intent = flowSwipeIntent(dragState, pt);
+  /* v167: sliding up shows the big 件數 number near the finger (latched once the upward
+     swipe qualifies, so sliding back down can lower it to 1 without losing the gesture). */
+  if (qtySwipeIntent(dragState, pt)) dragState.qtySwipe = true;
+  if (dragState.qtySwipe && !intent) {
+    if (col && col.dataset.id !== dragState.fromId) dragState.qtySwipe = false;
+    const up = dragState.startY - pt.y;
+    if (up < FLOW_SWIPE_PX / 2 || up < Math.abs(pt.x - dragState.startX)) dragState.qtySwipe = false;
+  }
+  if (dragState.qtySwipe) showQtySwipeBadge(pt, qtySwipeValue(dragState, pt));
+  else hideQtySwipeBadge();
   if (g) {
     const cue = intent === 'mark' ? '流標' : intent === 'cancel' ? '取消流標' : '';
     if (cue) {
@@ -13236,11 +13315,15 @@ function endLotDrag(pt) {
   const col = columnAtPoint(x, y);
   const machineId = col?.dataset.id || col?.querySelector('.live-col-list')?.dataset.id;
   const intent = moved ? flowSwipeIntent(dragState, { x, y }) : null;
+  const qtyN = moved && !intent && dragState.qtySwipe && qtySwipeIntent(dragState, { x, y }) ? qtySwipeValue(dragState, { x, y }) : 0;
+  hideQtySwipeBadge();
   cleanupDrag();
   /* the click that may follow the lift must not count, but a stale flag must not eat the next tap either */
   setTimeout(() => { if (!dragState) ignoreLotClick = false; }, 450);
   if (intent) {
     toggleFlowBySwipe(id, intent);
+  } else if (qtyN) {
+    applyQtySwipe(id, qtyN);
   } else if (moved && machineId && machineId !== fromId) {
     moveLotToMachine(id, machineId);
   } else if (!moved) {

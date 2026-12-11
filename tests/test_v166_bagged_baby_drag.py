@@ -39,7 +39,7 @@ with sync_playwright() as p:
         # full grid
         pg=open_page(b,w,fs,base_state('morning'),url=URL,h=844)
         errs=[]; pg.on('pageerror',lambda e: errs.append(str(e)))
-        if w==390: ok('version v166', pg.evaluate('APP_VERSION')=='v166', pg.evaluate('APP_VERSION'))
+        if w==390: ok('version >= v166', int(pg.evaluate('APP_VERSION')[1:])>=166, pg.evaluate('APP_VERSION'))
         g=pg.evaluate(G)
         ok(f'{tag} default: 包裝娃娃菜 right after 大白菜', g[:8]==DEF, g[:8])
         drag(pg,'包裝娃娃菜','洋蔥')
