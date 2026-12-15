@@ -7778,3 +7778,25 @@ html.is-dragging .item-pick {
 .col-ghost {
   touch-action: none;
 }
+
+/* v170 (iPhone): no iOS native drag-and-drop / text lift on anything that can be held or long-pressed.
+   A lifted semi-transparent copy of a lot steals the touch from the app's hold gestures. */
+html, body, #app {
+  -webkit-user-drag: none;
+}
+.lot-cell, .lot-cell *,
+.item-btn, .item-btn *,
+.live-col, .live-col *,
+.live-col-head, .live-col-head *,
+.live-col-list, .live-col-list *,
+.action-sheet, .action-sheet *,
+.action-btn, .hold-btn, .jump-btn, .step-btn, .key, .nav, .nav *, .btn-save, .mini-paddle, .mini-paddle *,
+.cur-step, .cur-step *, .recent-chip,
+.plan-qty-step, .plan-qty-plus, .plan-qty-minus, .plan-qty-num,
+.lot-ghost, .lot-ghost *, .item-drag-ghost, .item-drag-ghost *, .col-ghost, .col-ghost *, .qty-swipe-badge,
+img, a, button, button * {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

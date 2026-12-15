@@ -86,7 +86,7 @@ with sync_playwright() as p:
         g=pg.evaluate(G)
         ok(f'{tag} old saved order without 包裝娃娃菜: still right after 大白菜', g[:4]==['白蘿蔔','高麗菜','大白菜','包裝娃娃菜'], g[:5])
         # v165 號段 + v164 color/label kept
-        r=pg.evaluate("()=>{const c=[...document.querySelectorAll('.note-screen .item-btn')].find(b=>b.dataset.name==='包裝娃娃菜'); const mk=(n)=>({id:'q',number:n,machineId:'m2',half:'morning',day:state.day,item:'包裝娃娃菜',status:'pending'}); return [c.className, c.innerHTML, lotRangeIssue(mk(3012)), lotRangeIssue(mk(1012))&&lotRangeIssue(mk(1012)).title]}")
+        r=pg.evaluate("()=>{const c=[...document.querySelectorAll('.note-screen .item-btn')].find(b=>b.dataset.name==='包裝娃娃菜'); const mk=(n)=>({id:'q',number:n,machineId:'m2',half:'morning',day:state.day,item:'包裝娃娃菜',status:'pending'}); return [c.className, c.innerHTML.replace(/ draggable=.false./g, ''), lotRangeIssue(mk(3012)), lotRangeIssue(mk(1012))&&lotRangeIssue(mk(1012)).title]}")
         ok(f'{tag} v164 lemon + 包裝/娃娃菜 label, v165 3xxx rule kept', 'peel-lemon' in r[0] and '包裝<br>娃娃菜' in r[1] and r[2] is None and r[3] and '3000' in r[3], r)
         ok(f'{tag} no page errors', not errs, errs[:3])
         pg.context.close()

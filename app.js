@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v169';
+const APP_VERSION = 'v170';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -815,7 +815,7 @@ function renderItemPicker(half, opts) {
       const lotAttr = lotId ? ` data-id="${escapeHtml(lotId)}"` : '';
       const need = needBadgeHtml([name]);
       parts.push(
-        `<button type="button" class="item-btn custom${on}${need.cls}" data-act="pick-item" data-name="${escapeHtml(name)}" data-group="自己輸入"${lotAttr}>${escapeHtml(name)}${need.html}</button>`
+        `<button type="button" draggable="false" class="item-btn custom${on}${need.cls}" data-act="pick-item" data-name="${escapeHtml(name)}" data-group="自己輸入"${lotAttr}>${escapeHtml(name)}${need.html}</button>`
       );
     }
   }
@@ -832,7 +832,7 @@ function renderItemPicker(half, opts) {
       const lotAttr = lotId ? ` data-id="${escapeHtml(lotId)}"` : '';
       const need = needBadgeHtml([crop.l, crop.n, crop.promoVar]);
       parts.push(
-        `<button type="button" class="item-btn${on}${need.cls}${peelClass(crop.l)}" data-act="pick-item" data-name="${escapeHtml(crop.l)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${escapeHtml(crop.l)}${need.html}</button>`
+        `<button type="button" draggable="false" class="item-btn${on}${need.cls}${peelClass(crop.l)}" data-act="pick-item" data-name="${escapeHtml(crop.l)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${escapeHtml(crop.l)}${need.html}</button>`
       );
       continue;
     }
@@ -842,7 +842,7 @@ function renderItemPicker(half, opts) {
       const badge = shouldOpenVariants(crop, q) ? '<span class="var-n">▾</span>' : '';
       const need = needBadgeHtml([crop.l, crop.n]);
       parts.push(
-        `<button type="button" class="item-btn${on}${need.cls}${peelClass(crop.n)}" data-act="pick-crop" data-crop="${escapeHtml(crop.n)}" data-name="${escapeHtml(crop.l)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${gridBtnLabelHtml(crop.l)}${badge}${need.html}</button>`
+        `<button type="button" draggable="false" class="item-btn${on}${need.cls}${peelClass(crop.n)}" data-act="pick-crop" data-crop="${escapeHtml(crop.n)}" data-name="${escapeHtml(crop.l)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${gridBtnLabelHtml(crop.l)}${badge}${need.html}</button>`
       );
     }
     if (q) {
@@ -853,7 +853,7 @@ function renderItemPicker(half, opts) {
         const vlabel = (v.imp && baseLabel && !String(baseLabel).startsWith('進口')) ? ('進口 ' + baseLabel) : baseLabel;
         const vneed = needBadgeHtml([v.n, v.l, vlabel]);
         parts.push(
-          `<button type="button" class="item-btn${von}${vneed.cls}${peelClass(v.n)}" data-act="pick-item" data-name="${escapeHtml(v.n)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${escapeHtml(vlabel)}${vneed.html}</button>`
+          `<button type="button" draggable="false" class="item-btn${von}${vneed.cls}${peelClass(v.n)}" data-act="pick-item" data-name="${escapeHtml(v.n)}" data-group="${escapeHtml(crop.g || '')}"${lotAttr}>${escapeHtml(vlabel)}${vneed.html}</button>`
         );
       }
     }
@@ -862,7 +862,7 @@ function renderItemPicker(half, opts) {
     parts.push('<div class="item-group-h">沒有符合的品項</div>');
   }
   const addLot = lotId ? ` data-id="${escapeHtml(lotId)}" data-half="${h}"` : '';
-  parts.push(`<button type="button" class="item-btn item-add" data-act="type-item"${addLot}>＋自己輸入</button>`);
+  parts.push(`<button type="button" draggable="false" class="item-btn item-add" data-act="type-item"${addLot}>＋自己輸入</button>`);
 
   let sheet = '';
   if (variantPick) {
@@ -871,7 +871,7 @@ function renderItemPicker(half, opts) {
       const vars = pickerVariants(crop, q);
       const lotAttr = lotId ? ` data-id="${escapeHtml(lotId)}"` : '';
       const vBtns = [
-        `<button type="button" class="item-btn${active === crop.l || active === crop.n ? ' on' : ''}${peelClass(crop.n)}" data-act="pick-item" data-name="${escapeHtml(crop.l)}"${lotAttr}>不指定品種</button>`
+        `<button type="button" draggable="false" class="item-btn${active === crop.l || active === crop.n ? ' on' : ''}${peelClass(crop.n)}" data-act="pick-item" data-name="${escapeHtml(crop.l)}"${lotAttr}>不指定品種</button>`
       ];
       for (const v of vars) {
         const on = active === v.n || active === v.l || (v.a || []).includes(active) ? ' on' : '';
@@ -883,7 +883,7 @@ function renderItemPicker(half, opts) {
         }
         const vneed = needBadgeHtml([v.n, v.l, label, crop.l, crop.n]);
         vBtns.push(
-          `<button type="button" class="item-btn${on}${imp}${vneed.cls}${peelClass(v.n)}" data-act="pick-item" data-name="${escapeHtml(v.n)}"${lotAttr}>${escapeHtml(label)}${vneed.html}</button>`
+          `<button type="button" draggable="false" class="item-btn${on}${imp}${vneed.cls}${peelClass(v.n)}" data-act="pick-item" data-name="${escapeHtml(v.n)}"${lotAttr}>${escapeHtml(label)}${vneed.html}</button>`
         );
       }
       sheet = `<div class="var-sheet">
@@ -2859,11 +2859,11 @@ function renderPlanGrid() {
     const btns = [];
     if (kind === 'size') {
       const none = planCountBadge(label);
-      btns.push(`<button type="button" class="item-btn${none.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(label)}">不指定大小${none.html}</button>`);
+      btns.push(`<button type="button" draggable="false" class="item-btn${none.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(label)}">不指定大小${none.html}</button>`);
       for (const s of sizesForItem(crop.n || crop.l)) {
         const text = label + ' ' + s;
         const badge = planCountBadge(text);
-        btns.push(`<button type="button" class="item-btn${badge.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(text)}">${escapeHtml(s)}${badge.html}</button>`);
+        btns.push(`<button type="button" draggable="false" class="item-btn${badge.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(text)}">${escapeHtml(s)}${badge.html}</button>`);
       }
       const vars = pickerVariants(crop, '');
       if (vars.length > 1) {
@@ -2871,16 +2871,16 @@ function renderPlanGrid() {
         for (const v of vars) {
           const vlabel = v.l || v.n;
           const badge = planCountBadge(vlabel);
-          btns.push(`<button type="button" class="item-btn${badge.cls}${peelClass(v.n)}" data-act="plan-tap-item" data-name="${escapeHtml(vlabel)}">${escapeHtml(vlabel)}${badge.html}</button>`);
+          btns.push(`<button type="button" draggable="false" class="item-btn${badge.cls}${peelClass(v.n)}" data-act="plan-tap-item" data-name="${escapeHtml(vlabel)}">${escapeHtml(vlabel)}${badge.html}</button>`);
         }
       }
     } else {
       const none = planCountBadge(label);
-      btns.push(`<button type="button" class="item-btn${none.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(label)}">不指定品種${none.html}</button>`);
+      btns.push(`<button type="button" draggable="false" class="item-btn${none.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(label)}">不指定品種${none.html}</button>`);
       for (const v of pickerVariants(crop, '')) {
         const vlabel = v.l || v.n;
         const badge = planCountBadge(vlabel);
-        btns.push(`<button type="button" class="item-btn${badge.cls}${peelClass(v.n)}" data-act="plan-tap-item" data-name="${escapeHtml(vlabel)}">${escapeHtml(vlabel)}${badge.html}</button>`);
+        btns.push(`<button type="button" draggable="false" class="item-btn${badge.cls}${peelClass(v.n)}" data-act="plan-tap-item" data-name="${escapeHtml(vlabel)}">${escapeHtml(vlabel)}${badge.html}</button>`);
       }
     }
     const title = kind === 'size' ? escapeHtml(label) + ' 大小' : escapeHtml(label);
@@ -2901,7 +2901,7 @@ function renderPlanGrid() {
       parts.push('<div class="item-group-h">自己輸入</div>');
       for (const name of customs) {
         const badge = planCountBadge(name);
-        parts.push(`<button type="button" class="item-btn custom${badge.cls}" data-act="plan-tap-item" data-name="${escapeHtml(name)}">${escapeHtml(name)}${badge.html}</button>`);
+        parts.push(`<button type="button" draggable="false" class="item-btn custom${badge.cls}" data-act="plan-tap-item" data-name="${escapeHtml(name)}">${escapeHtml(name)}${badge.html}</button>`);
       }
     }
     let lastGroup = null;
@@ -2915,7 +2915,7 @@ function renderPlanGrid() {
       const hasVars = shouldOpenVariants(crop, '');
       const n = cropPlanCount(crop);
       const badge = n > 0 ? { cls: ' has-plan-qty', html: `<span class="plan-grid-badge">×${n}</span>` } : planCountBadge(crop.l);
-      const main = `<button type="button" class="item-btn${badge.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(crop.l)}">${escapeHtml(crop.l)}${badge.html}</button>`;
+      const main = `<button type="button" draggable="false" class="item-btn${badge.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(crop.l)}">${escapeHtml(crop.l)}${badge.html}</button>`;
       if (needsSize) {
         parts.push(`<div class="plan-item-cell">${main}<button type="button" class="plan-var-nudge" data-act="plan-open-size" data-crop="${escapeHtml(crop.n)}" aria-label="${escapeHtml(crop.l)} 大小"><span class="var-hit">▾</span></button></div>`);
       } else if (hasVars) {
@@ -11096,7 +11096,7 @@ function renderLive() {
               const item = l.item
                 ? `<span class="cell-item"><span class="cell-item-name">${escapeHtml(itemCellName(l.item))}</span></span>`
                 : '<span class="cell-item dim"></span>';
-              return `<button type="button" class="${cls}" data-act="cycle-lot" data-id="${escapeHtml(l.id)}">
+              return `<button type="button" draggable="false" class="${cls}" data-act="cycle-lot" data-id="${escapeHtml(l.id)}">
                 <span class="prio-hit" data-act="cycle-prio" data-id="${escapeHtml(l.id)}">
                   <span class="prio-bar"></span>
                   <span class="prio-stack">
@@ -13765,7 +13765,49 @@ function onPointerUp(e) {
   onPressEnd(e, eventPoint(e));
 }
 
+/* v170 (iPhone, Frank 12/16 screen recording): a long press on a lot lifted a semi-transparent copy of
+   the lot that followed the thumb — iOS native drag-and-drop / text lift. It takes the touch away from the
+   app's hold gestures (slide up 件數, slide down 流標, drag to another 台, item reorder). Nothing in the app
+   sets draggable, but iOS can still lift buttons / text / images on a long press, so every element that can
+   be held or long-pressed (and its children) is marked draggable="false", and any dragstart / selectstart /
+   contextmenu that starts on one is cancelled in the capture phase. */
+const NO_NATIVE_DRAG_SEL = [
+  '.lot-cell', '.item-btn', '.live-col', '.live-col-head', '.live-col-list', '.prio-hit', '.size-badge', '.num-sub',
+  '.action-sheet', '.action-btn', '.hold-btn', '.jump-btn', '.step-btn', '.key', '.nav', '.btn-save', '.mini-paddle',
+  '.cur-step', '.recent-chip', '.plan-qty-step', '.plan-qty-plus', '.plan-qty-minus', '.plan-qty-num',
+  '.lot-ghost', '.item-drag-ghost', '.col-ghost', '.qty-swipe-badge', 'img', 'a', 'button'
+].join(', ');
+function markNotDraggable(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  scope.querySelectorAll(NO_NATIVE_DRAG_SEL).forEach((el) => {
+    if (el.getAttribute('draggable') !== 'false') el.setAttribute('draggable', 'false');
+    el.querySelectorAll('*').forEach((c) => { if (c.getAttribute('draggable') !== 'false') c.setAttribute('draggable', 'false'); });
+  });
+}
+function nativeDragGuardTarget(t) {
+  if (!t) return null;
+  const el = t.nodeType === 1 ? t : t.parentElement;
+  return el && el.closest ? el.closest(NO_NATIVE_DRAG_SEL) : null;
+}
+function installNativeDragGuard() {
+  ['dragstart', 'selectstart', 'contextmenu'].forEach((type) => {
+    document.addEventListener(type, (e) => {
+      if (nativeDragGuardTarget(e.target) && e.cancelable) e.preventDefault();
+    }, { capture: true });
+  });
+  markNotDraggable(document);
+  if (window.MutationObserver) {
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      Promise.resolve().then(() => { queued = false; markNotDraggable(document); });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+}
+
 function bind() {
+  installNativeDragGuard();
   syncViewportHeight();
   window.addEventListener('resize', syncViewportHeight);
   window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 200));
