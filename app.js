@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v168';
+const APP_VERSION = 'v169';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -82,7 +82,12 @@ const ITEM_CANON_V85 = {
   '韭菜 韭菜花': '韭菜花',
   /* v148: v147 saved it as a 芥菜 細項; it is its own 大宗 item now. */
   '芥菜-包裝娃娃菜': '包裝娃娃菜',
-  '芥菜 包裝娃娃菜': '包裝娃娃菜'
+  '芥菜 包裝娃娃菜': '包裝娃娃菜',
+  /* v169: 龍鬚菜 (was a 水蓮 細項) is its own 上半場水菜 button now. */
+  '海菜-龍鬚菜': '龍鬚菜',
+  '海菜 龍鬚菜': '龍鬚菜',
+  '水蓮-龍鬚菜': '龍鬚菜',
+  '水蓮 龍鬚菜': '龍鬚菜'
 };
 
 function canonicalItemName(name) {
@@ -1872,6 +1877,8 @@ const LEAFY_PEEL_CROP = {
   '過貓': 'darkGreen',
   '海菜': 'paleGreen',
   '水蓮': 'paleGreen',
+  /* v169: 龍鬚菜 own button, same green it had as the 海菜-龍鬚菜 細項; distinct from 水蓮 (paleGreen). */
+  '龍鬚菜': 'green',
   '茴香': 'midGreen',
   '巴西利': 'darkGreen',
   '菾菜': 'green',

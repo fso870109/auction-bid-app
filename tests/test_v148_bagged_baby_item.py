@@ -20,7 +20,7 @@ with sync_playwright() as p:
         grid=pg.evaluate(GRID)
         bulk=[n for n in grid if n in V146 or n=='包裝娃娃菜']
         ok(f'{tag} 大宗: 包裝娃娃菜 right after 大白菜, rest unchanged', bulk==V146[:2]+['包裝娃娃菜']+V146[2:], bulk)
-        ok(f'{tag} grid = 42 buttons (41 + 1)', len(grid)==42, len(grid))
+        ok(f'{tag} grid = 43 buttons (41 + 1 + 龍鬚菜 v169)', len(grid)==43, len(grid))
         info=pg.evaluate("()=>{const bs=[...document.querySelectorAll('.note-screen .item-pick-wrap:not(.in-sheet) .item-btn')]; const g=n=>bs.find(b=>b.dataset.name===n); const r=e=>{const x=e.getBoundingClientRect(); return [Math.round(x.width),Math.round(x.height)]}; const a=g('大白菜'), c=g('包裝娃娃菜'); return {sz:[r(a),r(c), r(g('白蘿蔔'))], grp:c.dataset.group, cls:c.className, caret:c.textContent.includes('▾'), color:getComputedStyle(c).backgroundColor, color2:getComputedStyle(g('白蘿蔔')).backgroundColor}}")
         ok(f'{tag} same size as 白蘿蔔 (plain button, no ▾), group 大宗', info['sz'][1]==info['sz'][2] and not info['caret'] and info['grp']=='大宗', info)
         pg.evaluate("()=>{const b=[...document.querySelectorAll('.note-screen .item-btn')].find(b=>b.dataset.name==='包裝娃娃菜'); b.scrollIntoView({block:'center'});}"); pg.wait_for_timeout(200)
