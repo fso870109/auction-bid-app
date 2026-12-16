@@ -40,7 +40,7 @@ with sync_playwright() as p:
         tag=f'{w}@{int(fs*100)}'
         pg=open_page(b,w,fs,base_state('afternoon'),url=URL,h=844)
         errs=[]; pg.on('pageerror',lambda e: errs.append(str(e)))
-        if w==412: ok('version v172', pg.evaluate('APP_VERSION')=='v172', pg.evaluate('APP_VERSION'))
+        if w==412: ok('version >= v172', int(pg.evaluate('APP_VERSION')[1:]) >= 172, pg.evaluate('APP_VERSION'))
         g=pg.evaluate(G)
         ok(f'{tag} 下半場 grid: 蔥 right after 韭菜 (before 萵筍), group 瓜果, one 蔥 button', g.count('蔥')==1 and g[g.index('韭菜')+1]=='蔥' and g[g.index('蔥')+1]=='萵筍', g)
         ok(f'{tag} 下半場 grid: other buttons keep their order, only 蔥 inserted (52 buttons)', [n for n in g if n!='蔥']==LOWER_BEFORE and g==LOWER_NOW, g)

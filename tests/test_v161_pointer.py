@@ -28,12 +28,12 @@ with sync_playwright() as p:
     # mouse (pointer) long press on ＋
     x, y = cen(pg, PLUS); c0 = cur(pg)
     pg.mouse.move(x, y); pg.mouse.down(); pg.wait_for_timeout(700); pg.mouse.up(); pg.wait_for_timeout(400)
-    ok('mouse long-press ＋ → 4.5 手動', info(pg) == [4.5, 'manual'], info(pg))
+    ok('mouse long-press ＋ → 5 手動 (v173: hold step 1)', info(pg) == [5, 'manual'], info(pg))
     ok('mouse long-press ＋ does not bump 進度', cur(pg) == c0, [c0, cur(pg)])
     # mouse short click ＋
     c0 = cur(pg); pg.mouse.click(x, y); pg.wait_for_timeout(400)
     ok('mouse click ＋ → 進度 +1', cur(pg) == c0 + 1, [c0, cur(pg)])
-    ok('mouse click ＋ does not change speed', info(pg) == [4.5, 'manual'], info(pg))
+    ok('mouse click ＋ does not change speed', info(pg) == [5, 'manual'], info(pg))
     # mouse long press −
     xm, ym = cen(pg, MINUS); c0 = cur(pg)
     pg.mouse.move(xm, ym); pg.mouse.down(); pg.wait_for_timeout(700); pg.mouse.up(); pg.wait_for_timeout(400)

@@ -19,6 +19,13 @@ def mk_state():
         lots.append({"id": "L%d" % i, "day": d, "half": "morning", "machineId": "m1", "number": 1012 + i * 3, "item": "大白菜" if i % 2 == 0 else "高麗菜", "status": "pending", "priority": "watch", "qty": 1, "createdAt": i})
     lots.append({"id": "R0", "day": d, "half": "morning", "machineId": "m2", "number": 3012, "item": "包裝娃娃菜", "status": "pending", "priority": "watch", "qty": 1, "createdAt": 20})
     st['lots'] = lots; return st
+# v173: px per step = clamp((startY − 8) / 29, 4, 24); before v173 always 24 px.
+V173 = False
+def X(start_y, up):
+    if not V173: return '×%d' % (1 + int(up // 24))
+    step = max(4, min(24, max(0, start_y - 8) / 29))
+    return '×%d' % max(1, min(30, 1 + int(up / step + 1e-9)))
+def Q(start_y, up): return int(X(start_y, up)[1:])
 def lot(pg, i): return pg.evaluate("(i)=>{const l=state.lots.find(x=>x.id===i); return [l.status, l.qty, l.machineId, !!l.secondMarket]}", i)
 def cell(i): return '.lot-cell[data-id="%s"]' % i
 def badge(pg): return pg.evaluate("()=>{const e=document.getElementById('qty-swipe-badge'); return e? e.textContent : null}")
@@ -32,6 +39,7 @@ with sync_playwright() as p:
         T = 'webkit-%s: ' % mode
         pg = open_wk(b, p, mk_state(), standalone=(mode == 'standalone'))
         ok(T + 'engine is WebKit with touch events', pg.evaluate("()=>/AppleWebKit/.test(navigator.userAgent) && typeof TouchEvent==='function' && 'ontouchstart' in window"))
+        V173 = int(pg.evaluate('APP_VERSION')[1:]) >= 173
         ok(T + 'version >= v168', int(pg.evaluate('APP_VERSION')[1:]) >= 168, pg.evaluate('APP_VERSION'))
         ok(T + 'CSS: touch-action pan-y / user-select none on lot cells (-webkit-touch-callout is iOS-only, checked in the stylesheet)', pg.evaluate("()=>{const c=getComputedStyle(document.querySelector('.lot-cell')); return c.touchAction==='pan-y' && (c.webkitUserSelect==='none'||c.userSelect==='none')}"), pg.evaluate("()=>{const c=getComputedStyle(document.querySelector('.lot-cell')); return [c.touchAction, c.webkitTouchCallout, c.getPropertyValue('-webkit-touch-callout'), c.webkitUserSelect, c.userSelect]}"))
         css = pg.evaluate("async()=>{const t=await (await fetch('styles.css')).text(); return /\\.lot-cell,[\\s\\S]*?-webkit-touch-callout:\\s*none/.test(t) && /\\.item-btn,[\\s\\S]*?-webkit-touch-callout:\\s*none/.test(t)}")
@@ -40,13 +48,13 @@ with sync_playwright() as p:
         x, y = pos(pg, 'L4')
         hold(pg, x, y); r = move(pg, x, y, x, y - 264, 11)
         ok(T + 'a: touchmove while armed is preventDefault-ed (no iOS scroll takeover)', r and r[1] is True, r)
-        ok(T + 'a: floating ×12 appears', badge(pg) == '×12', badge(pg))
+        ok(T + 'a: floating ×12 appears', badge(pg) == X(y, 264), badge(pg))
         pg.screenshot(path=SHOTS + '/wk-mid-%s.png' % mode)
         move(pg, x, y - 264, x, y - 144, 5)
-        ok(T + 'a: back down lowers to ×7', badge(pg) == '×7', badge(pg))
+        ok(T + 'a: back down lowers to ×7', badge(pg) == X(y, 144), badge(pg))
         move(pg, x, y - 144, x, y - 264, 5)
         lift(pg, x, y - 264)
-        ok(T + 'a: release → 已標到 ×12', lot(pg, 'L4')[:2] == ['won', 12], lot(pg, 'L4'))
+        ok(T + 'a: release → 已標到 ×12', lot(pg, 'L4')[:2] == ['won', Q(y, 264)], lot(pg, 'L4'))
         ok(T + 'a: ×12 mark on the cell, badge gone', pg.evaluate("()=>!!document.querySelector('.lot-cell[data-id=\"L4\"] .qty-mark')") and badge(pg) is None)
         pg.screenshot(path=SHOTS + '/wk-after-%s.png' % mode)
         clear_toast(pg)
@@ -94,9 +102,9 @@ with sync_playwright() as p:
         move(pg, x, y, x, y - 96, 6)
         pg.evaluate("()=>{render();}")
         r = move(pg, x, y - 96, x, y - 120, 2)
-        ok(T + 'render during the drag does not kill it (badge ×6)', badge(pg) == '×6' and (r and r[0] is True), [badge(pg), r])
+        ok(T + 'render during the drag does not kill it (badge ×6)', badge(pg) == X(y, 120) and (r and r[0] is True), [badge(pg), r])
         lift(pg, x, y - 120)
-        ok(T + 'release after those renders → 已標到 ×6', lot(pg, 'L7')[:2] == ['won', 6], lot(pg, 'L7'))
+        ok(T + 'release after those renders → 已標到 ×6', lot(pg, 'L7')[:2] == ['won', Q(y, 120)], lot(pg, 'L7'))
         ok(T + 'the held-back render ran after the press', pg.evaluate("()=>!window.renderDeferred && !dragState"))
         # target really removed mid-drag (partial DOM swap that bypasses render): relay keeps the gesture alive
         clear_toast(pg)
@@ -104,9 +112,9 @@ with sync_playwright() as p:
         hold(pg, x, y)
         pg.evaluate("()=>{const c=document.querySelector('.lot-cell[data-id=\"L9\"]'); c.replaceWith(c.cloneNode(true));}")
         r = move(pg, x, y, x, y - 72, 6)
-        ok(T + 'detached touch target: moves still reach the app (relay)', badge(pg) == '×4', [badge(pg), r])
+        ok(T + 'detached touch target: moves still reach the app (relay)', badge(pg) == X(y, 72), [badge(pg), r])
         lift(pg, x, y - 72)
-        ok(T + 'detached touch target: release → 已標到 ×4', lot(pg, 'L9')[:2] == ['won', 4], lot(pg, 'L9'))
+        ok(T + 'detached touch target: release → 已標到 ×4', lot(pg, 'L9')[:2] == ['won', Q(y, 72)], lot(pg, 'L9'))
         clear_toast(pg)
         ok(T + 'no page errors (live)', not pg.errs, pg.errs)
         pg.context.close()

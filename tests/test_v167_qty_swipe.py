@@ -43,6 +43,15 @@ def open_dev(b, kind, st=None):
     pg.evaluate("()=>{ state.globalProgress=false; render(); }"); pg.wait_for_timeout(200)
     return pg
 
+# v173: the px per step now depends on the space above the finger at the start:
+# step = clamp((startY − 8) / 29, 4, 24). Before v173 it was always 24 px.
+V173 = False
+def qexp(start_y, up):
+    if not V173: return 1 + int(up // 24)
+    step = max(4, min(24, max(0, start_y - 8) / 29))
+    return max(1, min(30, 1 + int(up / step + 1e-9)))
+def X(start_y, up): return '×%d' % qexp(start_y, up)
+def N(start_y, up): return qexp(start_y, up)
 def cell(id_): return '.lot-cell[data-id="%s"]' % id_
 def center(pg, sel, frac=0.55):
     pg.evaluate("([s,f])=>{const e=document.querySelector(s); const l=e.closest('.live-col-list'); if(l){const r=e.getBoundingClientRect(), lr=l.getBoundingClientRect(); l.scrollTop += (r.top+r.height/2) - (lr.top + lr.height*f);}}", [sel, frac]); pg.wait_for_timeout(150)
@@ -74,6 +83,7 @@ with sync_playwright() as p:
     for kind in ('android412', 'iphone390'):
         T = kind + ': '
         pg = open_dev(b, kind)
+        V173 = int(pg.evaluate('APP_VERSION')[1:]) >= 173
         ok(T + 'version >= v167', int(pg.evaluate('APP_VERSION')[1:]) >= 167)
         # 1. hold + slide up 11×24 px → badge ×12 near the finger, fully on screen, no scroll; release → won ×12
         x, y = center(pg, cell('L04'), 0.75)
@@ -81,10 +91,10 @@ with sync_playwright() as p:
         start_hold(pg, x, y)
         move_to(pg, x, y, x, y - 48, 4)
         b2 = badge(pg)
-        ok(T + '1 after 48 px up the number is ×3', b2 and b2['t'] == '×3', b2)
+        ok(T + '1 after 48 px up the number is ×3', b2 and b2['t'] == X(y, 48), b2)
         move_to(pg, x, y - 48, x, y - 264, 9)
         bm = badge(pg)
-        ok(T + '1 mid-slide badge ×12', bm and bm['t'] == '×12', bm)
+        ok(T + '1 mid-slide badge ×12', bm and bm['t'] == X(y, 264), bm)
         ok(T + '1 badge is very large (>= 56 px font)', bm and bm['fs'] >= 56, bm)
         ok(T + '1 badge fully on screen', bm and bm['r'][0] >= 0 and bm['r'][1] >= 0 and bm['r'][2] <= bm['vw'] and bm['r'][3] <= bm['vh'], bm)
         ok(T + '1 badge near the finger (<= 160 px)', bm and min(abs(bm['r'][3] - (y - 264)), abs(bm['r'][1] - (y - 264))) <= 160, [bm, y - 264])
@@ -95,16 +105,16 @@ with sync_playwright() as p:
         # slide back down 5 steps → ×7
         move_to(pg, x, y - 264, x, y - 144, 5)
         bb = badge(pg)
-        ok(T + '1 sliding back down lowers to ×7', bb and bb['t'] == '×7', bb)
+        ok(T + '1 sliding back down lowers to ×7', bb and bb['t'] == X(y, 144), bb)
         move_to(pg, x, y - 144, x, y - 264, 5)
         end(pg)
-        ok(T + '1 release → 已標到 ×12', lot(pg, 'L04')[:3] == ['won', False, 12], lot(pg, 'L04'))
+        ok(T + '1 release → 已標到 ×12', lot(pg, 'L04')[:3] == ['won', False, N(y, 264)], lot(pg, 'L04'))
         tt = toast_txt(pg)
-        ok(T + '1 toast 「已標到 1112 大白菜 ×12」 with 復原', '已標到 1112 大白菜 ×12' in tt and '復原' in tt, tt)
+        ok(T + '1 toast 「已標到 1112 大白菜 ×12」 with 復原', '已標到 1112 大白菜 ' + X(y, 264) in tt and '復原' in tt, tt)
         ok(T + '1 badge removed after release', badge(pg) is None)
-        ok(T + '1 cell shows ×12 inside the cell', mark(pg, 'L04') == ['×12', True], mark(pg, 'L04'))
+        ok(T + '1 cell shows ×12 inside the cell', mark(pg, 'L04') == [X(y, 264), True], mark(pg, 'L04'))
         pg.wait_for_timeout(3500)  # state writes are debounced (up to 3 s)
-        ok(T + '1 saved state has qty 12 (synced like 件數)', pg.evaluate("()=>{const s=JSON.parse(localStorage.getItem('ty-auction-bid-v1')); const l=s.lots.find(l=>l.id==='L04'); return l && [l.qty, l.status]}") == [12, 'won'], pg.evaluate("()=>{const s=JSON.parse(localStorage.getItem('ty-auction-bid-v1')); const l=s.lots.find(l=>l.id==='L04'); return l && [l.qty, l.status]}"))
+        ok(T + '1 saved state has qty 12 (synced like 件數)', pg.evaluate("()=>{const s=JSON.parse(localStorage.getItem('ty-auction-bid-v1')); const l=s.lots.find(l=>l.id==='L04'); return l && [l.qty, l.status]}") == [N(y, 264), 'won'], pg.evaluate("()=>{const s=JSON.parse(localStorage.getItem('ty-auction-bid-v1')); const l=s.lots.find(l=>l.id==='L04'); return l && [l.qty, l.status]}"))
         if kind == 'iphone390': pg.screenshot(path=SHOTS + 'local-test-after-iphone390.png')
         # undo restores pending and qty 1
         pg.locator('.toast button').first.click(); pg.wait_for_timeout(350)
@@ -114,18 +124,18 @@ with sync_playwright() as p:
         setst(pg, 'L04', status='won', qty=1)
         x, y = center(pg, cell('L04'), 0.75)
         start_hold(pg, x, y); move_to(pg, x, y, x, y - 120); end(pg)
-        ok(T + '2 already won → stays won, qty 6', lot(pg, 'L04')[:3] == ['won', False, 6], lot(pg, 'L04'))
+        ok(T + '2 already won → stays won, qty 6', lot(pg, 'L04')[:3] == ['won', False, N(y, 120)], lot(pg, 'L04'))
         clear_toast(pg)
         # 3. 沒標到 / 流標 → 已標到 with that 件數
         setst(pg, 'L05', status='lost', qty=1)
         x, y = center(pg, cell('L05'), 0.75)
         start_hold(pg, x, y); move_to(pg, x, y, x, y - 96); end(pg)
-        ok(T + '3 沒標到 → 已標到 ×5', lot(pg, 'L05')[:3] == ['won', False, 5], lot(pg, 'L05'))
+        ok(T + '3 沒標到 → 已標到 ×5', lot(pg, 'L05')[:3] == ['won', False, N(y, 96)], lot(pg, 'L05'))
         clear_toast(pg)
         setst(pg, 'L06', status='flow', secondMarket=True, qty=1)
         x, y = center(pg, cell('L06'), 0.75)
         start_hold(pg, x, y); move_to(pg, x, y, x, y - 72); end(pg)
-        ok(T + '3 流標 → 已標到 ×4, secondMarket off', lot(pg, 'L06')[:3] == ['won', False, 4], lot(pg, 'L06'))
+        ok(T + '3 流標 → 已標到 ×4, secondMarket off', lot(pg, 'L06')[:3] == ['won', False, N(y, 72)], lot(pg, 'L06'))
         clear_toast(pg)
         # 4. cap at 30, and never below 1
         setst(pg, 'L07', status='pending', qty=1)
@@ -136,7 +146,7 @@ with sync_playwright() as p:
         ok(T + '4 badge on screen even when the finger is past the top', bc and bc['r'][1] >= 0 and bc['r'][3] <= bc['vh'], bc)
         move_to(pg, x, y - 800, x, y - 45, 15)
         bd = badge(pg)
-        ok(T + '4 back down near the start shows ×1 (never below 1)', bd is None or bd['t'] in ('×1', '×2'), bd)
+        ok(T + '4 back down near the start shows ×1 (never below 1)', bd is None or bd['t'] in ('×1', '×2') or (V173 and bd['t'] == X(y, 45)), bd)
         move_to(pg, x, y - 45, x, y - 800, 15); end(pg)
         ok(T + '4 release → qty 30', lot(pg, 'L07')[:3] == ['won', False, 30], lot(pg, 'L07'))
         clear_toast(pg)
@@ -205,10 +215,10 @@ with sync_playwright() as p:
         x, y = center(pg, cell('L00'), 0.05)
         start_hold(pg, x, y); move_to(pg, x, y, x, y - 100, 5)
         bt = badge(pg)
-        ok(T + '11 top lot: badge ×5 fully on screen', bt and bt['t'] == '×5' and bt['r'][1] >= 0 and bt['r'][3] <= bt['vh'], bt)
+        ok(T + '11 top lot: badge ×5 fully on screen', bt and bt['t'] == X(y, 100) and bt['r'][1] >= 0 and bt['r'][3] <= bt['vh'], bt)
         if kind == 'iphone390': pg.screenshot(path=SHOTS + 'local-test-top-iphone390.png')
         end(pg)
-        ok(T + '11 top lot release → 已標到 ×5', lot(pg, 'L00')[:3] == ['won', False, 5], lot(pg, 'L00'))
+        ok(T + '11 top lot release → 已標到 ×5', lot(pg, 'L00')[:3] == ['won', False, N(y, 100)], lot(pg, 'L00'))
         clear_toast(pg)
         ok(T + 'no page errors', not pg.errs, pg.errs)
         pg.context.close()

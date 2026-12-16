@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v172';
+const APP_VERSION = 'v173';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -5342,6 +5342,26 @@ function nudgeMachineRate(machineId, half, delta) {
 const SPEED_STRIP_MS = 3000;
 let speedStrip = null; // { mid, half }
 let speedStripTimer = null;
+/* v173 (Frank 12/16 「按住加減號的時候跳的不是0.5是1」): holding ＋ / − changes the speed by 1, not 0.5.
+   A stored x.5 (or measured x.x) speed lands on whole numbers: ＋ goes to the next whole number above,
+   − to the next whole number below (4.5 → ＋ 5, − 4). Whole speeds just move by 1. Limits unchanged. */
+const HOLD_SPEED_STEP = 1;
+function holdSpeedTarget(rate, dir) {
+  const r = Number(rate);
+  const whole = Math.abs(r - Math.round(r)) < 1e-9;
+  if (whole) return Math.round(r) + (dir < 0 ? -HOLD_SPEED_STEP : HOLD_SPEED_STEP);
+  return dir < 0 ? Math.ceil(r) - HOLD_SPEED_STEP : Math.floor(r) + HOLD_SPEED_STEP;
+}
+function nudgeMachineRateHold(machineId, half, dir) {
+  const info = machineRateInfo(machineId, half);
+  let next = holdSpeedTarget(info.rate, dir);
+  next = Math.min(ANCHOR_RATE_MAX, Math.max(ANCHOR_RATE_MIN, next));
+  if (next === info.rate) {
+    toast(next <= ANCHOR_RATE_MIN ? '已經是最慢了' : '已經是最快了');
+    return false;
+  }
+  return applyMachineRate(machineId, half, next, 'm');
+}
 function speedStepHold(machineId, delta) {
   const half = state.currentHalf;
   const a = getAnchor(machineId, half);
@@ -5349,7 +5369,7 @@ function speedStepHold(machineId, delta) {
     showSpeedStrip(machineId, half, '這台還沒開始，先輸入「現在」', true);
     return;
   }
-  nudgeMachineRate(machineId, half, delta);
+  nudgeMachineRateHold(machineId, half, delta);
   buzz(12);
   showSpeedStrip(machineId, half);
 }
@@ -5984,9 +6004,25 @@ function qtySwipeIntent(ds, pt) {
   if (col && col.dataset.id !== ds.fromId) return false;
   return true;
 }
+/* v173 (Frank 12/16 「最上面那一個項目按住往上拉可能只能拉到6件左右」): the top lot has little room
+   above it, so with 24 px per step it stopped around ×6. Use the space actually above the finger at the
+   start: stepPx = clamp((availableAbove − 8) / 29, 24 / 6, 24). Lots with ≥ 704 px above keep 24 px per step
+   (same feel as before); higher lots get a smaller step so ×30 is reached at the top of the screen.
+   Never more sensitive than 6× (4 px per step). */
+const QTY_SWIPE_MIN_STEP = QTY_SWIPE_STEP / 6;
+const QTY_SWIPE_TOP_MARGIN = 8;
+function qtySwipeStepPx(ds) {
+  if (ds && ds.qtyStepPx > 0) return ds.qtyStepPx;
+  const avail = Math.max(0, (ds && ds.startY) || 0);
+  // 8 px margin: ×30 is reached a little before the very top edge of the screen
+  const fit = Math.max(0, avail - QTY_SWIPE_TOP_MARGIN) / (QTY_SWIPE_MAX - 1);
+  const step = Math.max(QTY_SWIPE_MIN_STEP, Math.min(QTY_SWIPE_STEP, fit));
+  if (ds) ds.qtyStepPx = step;
+  return step;
+}
 function qtySwipeValue(ds, pt) {
   const up = Math.max(0, ds.startY - pt.y);
-  return Math.max(1, Math.min(QTY_SWIPE_MAX, 1 + Math.floor(up / QTY_SWIPE_STEP)));
+  return Math.max(1, Math.min(QTY_SWIPE_MAX, 1 + Math.floor(up / qtySwipeStepPx(ds))));
 }
 function showQtySwipeBadge(pt, n) {
   let el = document.getElementById('qty-swipe-badge');
@@ -11152,8 +11188,8 @@ function renderLive() {
             <span class="live-info-lbl${infoLabel ? '' : ' empty'}">${infoLabel ? escapeHtml(infoLabel) : ''}</span>
           </button>
           <div class="live-cur-row">
-            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="-1" aria-label="進度減一，長按慢一點（速度 −0.5）">−</button>
-            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="1" aria-label="進度加一，長按快一點（速度 ＋0.5）">＋</button>
+            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="-1" aria-label="進度減一，長按慢一點（速度 −1）">−</button>
+            <button type="button" class="cur-step" data-act="bump" data-id="${m.id}" data-d="1" aria-label="進度加一，長按快一點（速度 ＋1）">＋</button>
           </div>
           <div class="live-foot-actions">
             <button type="button" class="xfer-btn" data-act="open-xfer" data-id="${m.id}">轉台</button>
@@ -11376,7 +11412,7 @@ function renderSettings() {
         <button type="button" class="toggle${state.globalProgress !== false ? ' on' : ''}" data-act="toggle-global-progress"><i></i></button>
       </div>
       <div class="switch-row speed-row">
-        <div><div class="lbl">上半場速度</div><div class="sub">大宗、水菜（水果也用這個）每分鐘大概跳幾號，用來自動前跳，也用來估算還要幾分鐘輪到。左右拉：最慢 1、最快 12，預設 4。拍賣中長按「＋」快一點、長按「−」慢一點（每次 0.5），那一台今天改用你調的速度；按「回到自動」恢復。</div></div>
+        <div><div class="lbl">上半場速度</div><div class="sub">大宗、水菜（水果也用這個）每分鐘大概跳幾號，用來自動前跳，也用來估算還要幾分鐘輪到。左右拉：最慢 1、最快 12，預設 4。拍賣中長按「＋」快一點、長按「−」慢一點（每次 1），那一台今天改用你調的速度；按「回到自動」恢復。</div></div>
         <div class="speed-ctl">
           <input type="range" id="lots-per-min" class="speed-range" data-act="lots-per-min" min="1" max="12" step="0.1" value="${globalLotsPerMin().toFixed(1)}" aria-label="上半場速度，每分鐘幾號">
           <div class="speed-val"><b id="lots-per-min-val">${globalLotsPerMin().toFixed(1)}</b><span>號/分</span></div>
@@ -13664,7 +13700,7 @@ function performHoldAction(act, btn) {
   }
   if (act === 'speed-step') {
     const id = btn && btn.dataset.id;
-    if (id) speedStepHold(id, Number(btn.dataset.d) < 0 ? -SPEED_STEP : SPEED_STEP);
+    if (id) speedStepHold(id, Number(btn.dataset.d) < 0 ? -HOLD_SPEED_STEP : HOLD_SPEED_STEP);
   }
 }
 
