@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v171';
+const APP_VERSION = 'v172';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -4240,6 +4240,7 @@ function defaultState() {
     itemsMigratedV120: true,
     itemsMigratedV129: true,
     itemsMigratedV138: true,
+    itemsMigratedV172: true,
     dayCutoffHour: DEFAULT_DAY_CUTOFF_HOUR,
     lotsPerMin: DEFAULT_LOTS_PER_MIN,
     lotsPerMinAfternoon: AFTERNOON_LOTS_PER_MIN_DEFAULT,
@@ -4382,6 +4383,9 @@ function loadState() {
     }
     if (!saved.itemsMigratedV138) {
       migrateItemsV138(merged);
+    }
+    if (!saved.itemsMigratedV172) {
+      migrateItemsV172(merged);
     }
     for (const lot of merged.lots) {
       if (!['must', 'watch', 'skip'].includes(lot.priority)) lot.priority = 'watch';
@@ -6698,6 +6702,27 @@ function migrateItemsV138(merged) {
     if (log) mergeUseLogKey(log, from, '韭菜花');
   }
   merged.itemsMigratedV138 = true;
+}
+
+/* v172 (Frank 12/16 「另外蔥幫我移到下半場」): 蔥 (青蔥) is a 下半場瓜果 button now
+   (was 上半場水菜). Move custom entries, usage counts/log from 上半場 to 下半場 and drop 蔥
+   from the saved 上半場 button orders. Lots / 備註 / history keep their stored names. */
+const CONG_V172_NAMES = new Set([
+  '蔥', '青蔥', '北蔥',
+  '青蔥-粉蔥', '青蔥-北蔥', '青蔥-紅蔥頭', '青蔥-珠蔥', '青蔥-大蔥', '青蔥-日蔥', '青蔥-進口蔥',
+  '青蔥 粉蔥', '青蔥 北蔥', '青蔥 紅蔥頭', '青蔥 珠蔥', '青蔥 大蔥', '青蔥 日蔥', '青蔥 進口蔥',
+  '蔥 粉蔥', '蔥 北蔥', '蔥 紅蔥頭', '蔥 珠蔥', '蔥 大蔥', '蔥 日蔥', '蔥 進口蔥'
+]);
+function migrateItemsV172(merged) {
+  moveCustomsAndCounts(merged, 'morning', 'afternoon', CONG_V172_NAMES);
+  const order = merged.itemOrderByHalf && merged.itemOrderByHalf.morning;
+  if (order && typeof order === 'object') {
+    for (const group of Object.keys(order)) {
+      if (!Array.isArray(order[group])) continue;
+      order[group] = order[group].filter((n) => !CONG_V172_NAMES.has(String(n || '').trim()));
+    }
+  }
+  merged.itemsMigratedV172 = true;
 }
 
 function migrateItemsV108(merged) {

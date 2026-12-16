@@ -53,7 +53,7 @@ def drag(pg,who,target):
     touch('touchEnd'); pg.wait_for_timeout(600)
     pg.evaluate("()=>render()"); pg.wait_for_timeout(300)
     return started
-LEAFY_DEFAULT=['大陸妹','蔥','小白菜','地瓜葉','芥菜','菠菜','空心菜','芹菜','青江菜','芥藍','芥藍芽','茼蒿','油菜','莧菜','九層塔','香菜','皇宮菜','紅鳳菜','豌豆苗','過貓','水蓮','龍鬚菜','茴香','青花筍','巴西利']
+LEAFY_DEFAULT=['大陸妹','小白菜','地瓜葉','芥菜','菠菜','空心菜','芹菜','青江菜','芥藍','芥藍芽','茼蒿','油菜','莧菜','九層塔','香菜','皇宮菜','紅鳳菜','豌豆苗','過貓','水蓮','龍鬚菜','茴香','青花筍','巴西利']
 CUSTOM_LEAFY=['巴西利','茴香','水蓮','過貓','大陸妹','蔥','青花筍','豌豆苗']
 with sync_playwright() as p:
     b=browser(p)
@@ -64,7 +64,7 @@ with sync_playwright() as p:
         if w==412: ok('version v169+', int(pg.evaluate('APP_VERSION')[1:])>=169, pg.evaluate('APP_VERSION'))
         g=pg.evaluate(G)
         leafy=[n for n in g if n in LEAFY_DEFAULT]
-        ok(f'{tag} grid: 龍鬚菜 right after 水蓮, 水菜 order otherwise default (43 buttons)', len(g)==43 and leafy==LEAFY_DEFAULT and g[g.index('水蓮')+1]=='龍鬚菜', [len(g), leafy])
+        ok(f'{tag} grid: 龍鬚菜 right after 水蓮, 水菜 order otherwise default (42 buttons; v172 蔥 moved to 下半場)', len(g)==42 and leafy==LEAFY_DEFAULT and g[g.index('水蓮')+1]=='龍鬚菜', [len(g), leafy])
         ok(f'{tag} grid: 大宗 part unchanged (包裝娃娃菜 after 大白菜)', g[:4]==['高麗菜','大白菜','包裝娃娃菜','白蘿蔔'], g[:4])
         bt=pg.evaluate(BTN)
         ok(f'{tag} grid: 龍鬚菜 same size as 水蓮, plain (no ▾), group 水菜', bt and bt['rect'][2:]==bt['wl'][2:] and not bt['caret'] and bt['grp']=='水菜' and bt['text']=='龍鬚菜', bt)
@@ -131,15 +131,15 @@ with sync_playwright() as p:
         pg=open_page(b,w,fs,st,url=URL,h=844)
         g=pg.evaluate(G)
         leafy=[n for n in g if n in LEAFY_DEFAULT]
-        ok(f'{tag} old custom 水菜 order kept, 龍鬚菜 inserted right after 水蓮', leafy[-9:]==CUSTOM_LEAFY[:3]+['龍鬚菜']+CUSTOM_LEAFY[3:], [g[:3], leafy])
+        ok(f'{tag} old custom 水菜 order kept (minus 蔥, v172), 龍鬚菜 inserted right after 水蓮', leafy[-8:]==CUSTOM_LEAFY[:3]+['龍鬚菜']+[n for n in CUSTOM_LEAFY[3:] if n!='蔥'], [g[:3], leafy])
         saved=pg.evaluate("()=>JSON.stringify(state.itemOrderByHalf.morning)")
-        ok(f'{tag} loading does not rewrite the saved orders', json.loads(saved).get('水菜')==CUSTOM_LEAFY and json.loads(saved).get('大宗')==['洋蔥','高麗菜'], saved)
+        ok(f'{tag} loading does not rewrite the saved orders (v172 only drops 蔥, moved to 下半場)', json.loads(saved).get('水菜')==[n for n in CUSTOM_LEAFY if n!='蔥'] and json.loads(saved).get('大宗')==['洋蔥','高麗菜'], saved)
         pg.context.close()
         # drag 龍鬚菜 on the full grid, then reload: order persists, others kept
         pg=open_page(b,w,fs,base_state('morning'),url=URL,h=844)
-        stt=drag(pg,'龍鬚菜','茴香')
+        stt=drag(pg,'龍鬚菜','青花筍')  # v172: 蔥 left 上半場, so 茴香 is now beside 龍鬚菜 in the same row
         g=pg.evaluate(G)
-        ok(f'{tag} full grid: hold-drag 龍鬚菜 onto 茴香 swaps it past 茴香', stt and g.index('龍鬚菜')==g.index('茴香')+1 and g.index('茴香')==g.index('水蓮')+1, g[g.index('水蓮'):g.index('水蓮')+4])
+        ok(f'{tag} full grid: hold-drag 龍鬚菜 onto 青花筍 moves it past 茴香', stt and g.index('龍鬚菜')==g.index('茴香')+1 and g.index('茴香')==g.index('水蓮')+1, g[g.index('水蓮'):g.index('水蓮')+4])
         sv=pg.evaluate("()=>JSON.stringify((state.itemOrderByHalf.morning||{})['水菜']||null)")
         ok(f'{tag} drag saved the full 水菜 order incl. 龍鬚菜', sv!='null' and '龍鬚菜' in json.loads(sv) and '水蓮' in json.loads(sv) and len(json.loads(sv))>=24, sv)
         pg.screenshot(path=f'{SH}/drag-longxucai-{w}-{int(fs*100)}.png')
@@ -170,14 +170,15 @@ SAVEDB="()=>JSON.stringify((state.itemOrderByHalf.morning||{})['大宗']||null)"
 CUSTOM_FULL=['巴西利','茴香','水蓮','過貓','大陸妹','蔥','青花筍','豌豆苗','小白菜','地瓜葉','芥菜','菠菜','空心菜','芹菜','青江菜','芥藍','芥藍芽','茼蒿','油菜','莧菜','九層塔','香菜','皇宮菜','紅鳳菜']
 def leafy_of(g): return [n for n in g if n in LEAFY_DEFAULT]
 def drag_checks(tag, pg_open, do_drag, shot):
-    # 1) full grid, default order: drag 龍鬚菜 up onto 九層塔
+    # 1) full grid, default order: drag 龍鬚菜 up onto 九層塔 (紅鳳菜 at 320@130 since v172)
     pg=pg_open(None)
     x0,y0=ctr(pg,'龍鬚菜'); tx,ty=ctr(pg,'九層塔')
-    stt=do_drag(pg,'龍鬚菜','九層塔')
+    tgt='紅鳳菜' if '320' in tag else '九層塔'  # v172: at 320@130 九層塔 is now beside 龍鬚菜 (蔥 left 上半場)
+    stt=do_drag(pg,'龍鬚菜',tgt)
     g=pg.evaluate(G); lf=leafy_of(g); sv=json.loads(pg.evaluate(SAVEDW) or 'null')
     ok(f'{tag} grid drag: hold arms the drag', stt)
-    ok(f'{tag} grid drag: 龍鬚菜 moved up to 九層塔', lf.index('龍鬚菜')<lf.index('水蓮') and abs(lf.index('龍鬚菜')-lf.index('九層塔'))<=1, lf)
-    ok(f'{tag} grid drag: saved 水菜 order is the full list (all 25)', sv and len(sv)==25 and set(sv)==set(LEAFY_DEFAULT) and sv==lf, [sv, lf])
+    ok(f'{tag} grid drag: 龍鬚菜 moved up to 九層塔 / 紅鳳菜', lf.index('龍鬚菜')<lf.index('水蓮') and abs(lf.index('龍鬚菜')-lf.index(tgt))<=1, lf)
+    ok(f'{tag} grid drag: saved 水菜 order is the full list (all 24; v172 蔥 moved)', sv and len(sv)==24 and set(sv)==set(LEAFY_DEFAULT) and sv==lf, [sv, lf])
     pg.screenshot(path=f'{SH}/{shot}-grid-drag.png')
     pg.context.close()
     # 2) 3 區 list, default order: drag 龍鬚菜 down onto 巴西利
@@ -188,7 +189,7 @@ def drag_checks(tag, pg_open, do_drag, shot):
     g=pg.evaluate(G); sv=json.loads(pg.evaluate(SAVEDW) or 'null')
     ok(f'{tag} 3 區 drag: hold arms the drag', stt)
     ok(f'{tag} 3 區 drag: 龍鬚菜 moved down past 茴香', '龍鬚菜' in g and g.index('龍鬚菜')>g.index('茴香'), [g0[-6:], g[-6:]])
-    ok(f'{tag} 3 區 drag: saved 水菜 order is the full list, 包裝娃娃菜 not mixed in', sv and len(sv)==25 and set(sv)==set(LEAFY_DEFAULT) and sv==leafy_of(g), [sv, g])
+    ok(f'{tag} 3 區 drag: saved 水菜 order is the full list, 包裝娃娃菜 not mixed in', sv and len(sv)==24 and set(sv)==set(LEAFY_DEFAULT) and sv==leafy_of(g), [sv, g])
     pg.screenshot(path=f'{SH}/{shot}-region3-drag.png')
     region(pg,'')
     full=pg.evaluate(G)
@@ -199,7 +200,7 @@ def drag_checks(tag, pg_open, do_drag, shot):
     pg=pg_open(stt0)
     before=pg.evaluate(G); bsaved=pg.evaluate(SAVEDB)
     region(pg,'3')
-    do_drag(pg,'龍鬚菜','蔥')
+    do_drag(pg,'龍鬚菜','大陸妹')
     g=pg.evaluate(G); sv=json.loads(pg.evaluate(SAVEDW) or 'null')
     pg.screenshot(path=f'{SH}/{shot}-region3-custom-drag.png')
     region(pg,'')
@@ -207,7 +208,7 @@ def drag_checks(tag, pg_open, do_drag, shot):
     lf_b=leafy_of(before); lf_a=leafy_of(after)
     ok(f'{tag} 3 區 custom: 龍鬚菜 moved', lf_a.index('龍鬚菜')!=lf_b.index('龍鬚菜'), [lf_b, lf_a])
     ok(f'{tag} 3 區 custom: the rest of the custom 水菜 order is kept', [n for n in lf_a if n!='龍鬚菜']==[n for n in lf_b if n!='龍鬚菜'] and lf_b[:3]==['巴西利','茴香','水蓮'], [lf_b, lf_a])
-    ok(f'{tag} 3 區 custom: saved 水菜 order full (25) and equals the shown order', sv and len(sv)==25 and sv==lf_a, [sv, lf_a])
+    ok(f'{tag} 3 區 custom: saved 水菜 order full (25) and equals the shown order', sv and len(sv)==24 and sv==lf_a, [sv, lf_a])
     ok(f'{tag} 3 區 custom: saved 大宗 order untouched, 大宗 grid unchanged', pg.evaluate(SAVEDB)==bsaved and after[:len([n for n in before if n not in LEAFY_DEFAULT])]==[n for n in before if n not in LEAFY_DEFAULT], [bsaved, pg.evaluate(SAVEDB), before[:18], after[:18]])
     pg.context.close()
     # 4) typed 3 開頭 list: drag 龍鬚菜 up onto 水蓮's neighbour 過貓
@@ -216,7 +217,7 @@ def drag_checks(tag, pg_open, do_drag, shot):
     stt=do_drag(pg,'龍鬚菜','紅鳳菜')
     g=pg.evaluate(G); sv=json.loads(pg.evaluate(SAVEDW) or 'null')
     ok(f'{tag} typed 3… drag: hold arms and 龍鬚菜 moved up', stt and g.index('龍鬚菜')<g.index('水蓮'), g)
-    ok(f'{tag} typed 3… drag: saved 水菜 order full (25)', sv and len(sv)==25 and set(sv)==set(LEAFY_DEFAULT), sv)
+    ok(f'{tag} typed 3… drag: saved 水菜 order full (25)', sv and len(sv)==24 and set(sv)==set(LEAFY_DEFAULT), sv)
     pg.screenshot(path=f'{SH}/{shot}-typed3-drag.png')
     pg.context.close()
 

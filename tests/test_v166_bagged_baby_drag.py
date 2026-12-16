@@ -61,7 +61,7 @@ with sync_playwright() as p:
         st=drag(pg,'包裝娃娃菜','小白菜')
         g=pg.evaluate(G); sv=json.loads(pg.evaluate(SAVED) or 'null')
         ok(f'{tag} 3 區: hold starts a drag', st)
-        ok(f'{tag} 3 區: drag 包裝娃娃菜 down to 小白菜 moves it', g.index('包裝娃娃菜')>g.index('蔥') and g.index('包裝娃娃菜')<=g.index('小白菜')+1, g[:6])
+        ok(f'{tag} 3 區: drag 包裝娃娃菜 down to 小白菜 moves it', g.index('包裝娃娃菜')>g.index('大陸妹') and g.index('包裝娃娃菜')<=g.index('小白菜')+1, g[:6])
         ok(f'{tag} 3 區: saved 大宗 order is the full 大宗 list (not just 包裝娃娃菜)', sv and len(sv)>=17 and '大白菜' in sv and '洋蔥' in sv, sv)
         pg.screenshot(path=f'{SH}/region3-drag-{w}.png')
         moved=g.index('包裝娃娃菜')

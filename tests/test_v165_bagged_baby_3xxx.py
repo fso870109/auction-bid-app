@@ -42,7 +42,7 @@ with sync_playwright() as p:
         ok(f'{tag} 一鍵改 1012 → 3012 on the 水菜 台', i['fixes'] and [3012,'m2'] in i['fixes'], i['fixes'])
         ok(f'{tag} 備註 分區 still 大宗', i['grp']==['大宗','大宗'], i['grp'])
         g=pg.evaluate(G)
-        ok(f'{tag} full grid: 包裝娃娃菜 right after 大白菜 (43 buttons incl. 龍鬚菜 v169)', len(g)==43 and g.index('包裝娃娃菜')==g.index('大白菜')+1, g[:6])
+        ok(f'{tag} full grid: 包裝娃娃菜 right after 大白菜 (42 buttons incl. 龍鬚菜 v169, 蔥 moved v172)', len(g)==42 and g.index('包裝娃娃菜')==g.index('大白菜')+1, g[:6])
         bt=pg.evaluate(BTN)
         ok(f'{tag} full grid: same place/size, lemon, label 包裝/娃娃菜, group 大宗', bt and bt['rect'][2:]==[bt['rect'][2],52] and bt['rect'][0]==bt['under'][0] and 'peel-lemon' in bt['cls'] and bt['bg']=='rgb(200, 209, 74)' and '包裝<br>娃娃菜' in bt['html'] and bt['grp']=='大宗', bt)
         pg.screenshot(path=f'{SH}/grid-{w}-{int(fs*100)}.png')
