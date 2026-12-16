@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v170';
+const APP_VERSION = 'v171';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -12912,23 +12912,188 @@ function onVisibility() {
   }
 }
 
-function syncViewportHeight() {
+/* v171: --app-h no longer follows every visualViewport change.
+   On the wife's iPhone (home-screen app) the lower half jumped up and down by ~48 px
+   several times a second with no touch (12/16 video). Leading candidate: --app-h
+   followed visualViewport.height, and writing it could retrigger viewport events
+   (feedback loop). Now:
+   - normally --app-h is a stable height: max(innerHeight, clientHeight, stored height);
+     the stored height follows real size changes only after they hold for ~300 ms,
+     and is reset on orientation change;
+   - it shrinks only when the system keyboard is really open: a text field is focused
+     AND the visible height dropped by more than 150 px;
+   - changes under 2 px are ignored; events right after our own write are ignored;
+   - if the applied height would flip between two values more than 3 times within 2 s,
+     it locks to the larger one until orientation change or input focus change.
+   The last 50 samples are kept in window.__appHLog for debugging. */
+const APP_H_EPS = 2;
+const APP_H_KB_DROP = 150;
+const APP_H_DEBOUNCE = 300;
+const APP_H_SELF_MS = 120;
+const APP_H_FLIP_WINDOW = 2000;
+const APP_H_FLIP_LIMIT = 3;
+const appHState = {
+  stored: 0,
+  applied: 0,
+  locked: false,
+  lockValue: 0,
+  kb: false,
+  lastWriteAt: -1e9,
+  debounceTimer: 0,
+  pendingLayout: 0,
+  changes: [],
+  focusKey: null
+};
+window.__appHLog = window.__appHLog || [];
+
+function appHLayoutHeight() {
+  const root = document.documentElement;
+  return Math.round(Math.max(window.innerHeight || 0, root.clientHeight || 0));
+}
+
+function appHVisibleHeight() {
+  const vv = window.visualViewport;
+  const v = Math.round((vv && vv.height) || 0);
+  return v > 0 ? v : appHLayoutHeight();
+}
+
+function appHTextFieldFocused() {
+  const el = document.activeElement;
+  if (!el || el === document.body) return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA') return !el.readOnly;
+  if (tag !== 'INPUT') return false;
+  if (el.readOnly || el.disabled) return false;
+  const type = String(el.type || 'text').toLowerCase();
+  return !/^(button|submit|reset|checkbox|radio|range|file|hidden|image|color)$/.test(type);
+}
+
+function appHKeyboardOpen() {
+  if (!appHTextFieldFocused()) return false;
+  const stable = Math.max(appHState.stored, appHLayoutHeight());
+  return stable - appHVisibleHeight() > APP_H_KB_DROP;
+}
+
+function appHLogSample(why) {
+  const vv = window.visualViewport;
+  const log = window.__appHLog;
+  log.push({
+    t: Math.round(performance.now()),
+    vh: vv ? Math.round(vv.height * 10) / 10 : null,
+    ih: Math.round(window.innerHeight || 0),
+    appH: appHState.applied,
+    lock: appHState.locked,
+    kb: appHState.kb,
+    why: why || ''
+  });
+  if (log.length > 50) log.splice(0, log.length - 50);
+}
+
+function appHWrite(h, why) {
+  const root = document.documentElement;
+  h = Math.round(h);
+  if (!(h > 0)) return;
+  if (appHState.locked) h = appHState.lockValue;
+  const prev = appHState.applied;
+  if (prev && Math.abs(h - prev) < APP_H_EPS) {
+    appHLogSample(why);
+    return;
+  }
+  if (prev && h !== prev) {
+    const now = performance.now();
+    appHState.changes.push({ t: now, from: prev, to: h });
+    appHState.changes = appHState.changes.filter((c) => now - c.t <= APP_H_FLIP_WINDOW);
+    // count flips: a change that goes back to the value before the previous change
+    let flips = 0;
+    const ch = appHState.changes;
+    for (let i = 1; i < ch.length; i++) {
+      if (ch[i].to === ch[i - 1].from && ch[i].from === ch[i - 1].to) flips++;
+    }
+    if (!appHState.locked && flips > APP_H_FLIP_LIMIT) {
+      appHState.locked = true;
+      appHState.lockValue = Math.max(h, prev, ...ch.map((c) => Math.max(c.from, c.to)));
+      h = appHState.lockValue;
+    }
+  }
+  if (prev === h) {
+    appHLogSample(why);
+    return;
+  }
+  appHState.lastWriteAt = performance.now();
+  root.style.setProperty('--app-h', h + 'px');
+  appHState.applied = h;
+  appHLogSample(why);
+}
+
+function appHScheduleSettle() {
+  const layout = appHLayoutHeight();
+  if (layout === appHState.pendingLayout && appHState.debounceTimer) return;
+  appHState.pendingLayout = layout;
+  clearTimeout(appHState.debounceTimer);
+  appHState.debounceTimer = setTimeout(() => {
+    appHState.debounceTimer = 0;
+    if (appHKeyboardOpen()) return; // keyboard shrank things; keep the stored height
+    const now = appHLayoutHeight();
+    if (now > 0) appHState.stored = now;
+    updateAppHeight('settle');
+  }, APP_H_DEBOUNCE);
+}
+
+function updateAppHeight(why, fromEvent) {
+  const layout = appHLayoutHeight();
+  if (!(appHState.stored > 0)) appHState.stored = layout;
+  // our own --app-h write can make iOS fire resize/scroll again: ignore those echoes
+  if (fromEvent && performance.now() - appHState.lastWriteAt < APP_H_SELF_MS) {
+    appHLogSample('echo');
+    return appHState.applied;
+  }
+  const kb = appHKeyboardOpen();
+  appHState.kb = kb;
+  let h;
+  if (kb) {
+    h = appHVisibleHeight();
+  } else {
+    h = Math.max(layout, appHState.stored);
+    if (layout > 0 && Math.abs(layout - appHState.stored) >= APP_H_EPS) appHScheduleSettle();
+  }
+  appHWrite(h, why);
+  return appHState.applied;
+}
+
+function appHUnlock(why) {
+  appHState.locked = false;
+  appHState.lockValue = 0;
+  appHState.changes = [];
+  updateAppHeight(why);
+}
+
+function appHFocusChanged() {
+  const el = document.activeElement;
+  const key = appHTextFieldFocused() ? el : null;
+  if (key === appHState.focusKey && !appHState.locked) {
+    updateAppHeight('focus');
+    return;
+  }
+  appHState.focusKey = key;
+  if (appHState.locked) appHUnlock('focus');
+  else updateAppHeight('focus');
+}
+
+function syncViewportHeight(e) {
   const root = document.documentElement;
   const vv = window.visualViewport;
-  const layoutH = Math.round(window.innerHeight || root.clientHeight || 0);
-  const h = Math.round((vv && vv.height) || layoutH);
   const top = Math.round((vv && vv.offsetTop) || 0);
-  if (h > 0) root.style.setProperty('--app-h', h + 'px');
   root.style.setProperty('--app-top', top + 'px');
+  updateAppHeight('sync', !!(e && e.type));
   fitKeypadSheet();
 }
 
 function fitKeypadSheet() {
   const vv = window.visualViewport;
-  const h = Math.round((vv && vv.height) || window.innerHeight || 0);
   const top = Math.round((vv && vv.offsetTop) || 0);
   const root = document.documentElement;
-  if (h > 0) root.style.setProperty('--app-h', h + 'px');
+  const h = updateAppHeight('fit');
   root.style.setProperty('--app-top', top + 'px');
   document.querySelectorAll('#app > .overlay, .overlay').forEach((overlay) => {
     if (!overlay) return;
@@ -12944,7 +13109,6 @@ function fitKeypadSheet() {
     }
   });
 }
-
 
 const HOLD_MS = 350;
 const ITEM_HOLD_MS = 400;
@@ -13810,7 +13974,18 @@ function bind() {
   installNativeDragGuard();
   syncViewportHeight();
   window.addEventListener('resize', syncViewportHeight);
-  window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 200));
+  window.addEventListener('orientationchange', () => setTimeout(() => {
+    // v171: new orientation = new stable height
+    appHState.stored = appHLayoutHeight();
+    appHState.locked = false;
+    appHState.lockValue = 0;
+    appHState.changes = [];
+    clearTimeout(appHState.debounceTimer);
+    appHState.debounceTimer = 0;
+    syncViewportHeight();
+  }, 200));
+  document.addEventListener('focusin', () => setTimeout(appHFocusChanged, 0), true);
+  document.addEventListener('focusout', () => setTimeout(appHFocusChanged, 350), true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncViewportHeight);
     window.visualViewport.addEventListener('scroll', syncViewportHeight);
