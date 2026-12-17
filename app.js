@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v173';
+const APP_VERSION = 'v174';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -6004,25 +6004,44 @@ function qtySwipeIntent(ds, pt) {
   if (col && col.dataset.id !== ds.fromId) return false;
   return true;
 }
-/* v173 (Frank 12/16 「最上面那一個項目按住往上拉可能只能拉到6件左右」): the top lot has little room
-   above it, so with 24 px per step it stopped around ×6. Use the space actually above the finger at the
-   start: stepPx = clamp((availableAbove − 8) / 29, 24 / 6, 24). Lots with ≥ 704 px above keep 24 px per step
-   (same feel as before); higher lots get a smaller step so ×30 is reached at the top of the screen.
-   Never more sensitive than 6× (4 px per step). */
-const QTY_SWIPE_MIN_STEP = QTY_SWIPE_STEP / 6;
-const QTY_SWIPE_TOP_MARGIN = 8;
-function qtySwipeStepPx(ds) {
-  if (ds && ds.qtyStepPx > 0) return ds.qtyStepPx;
-  const avail = Math.max(0, (ds && ds.startY) || 0);
-  // 8 px margin: ×30 is reached a little before the very top edge of the screen
-  const fit = Math.max(0, avail - QTY_SWIPE_TOP_MARGIN) / (QTY_SWIPE_MAX - 1);
-  const step = Math.max(QTY_SWIPE_MIN_STEP, Math.min(QTY_SWIPE_STEP, fit));
-  if (ds) ds.qtyStepPx = step;
-  return step;
-}
+/* v173 (Frank 12/16 「最上面那一個項目按住往上拉可能只能拉到6件左右」): the top lot has little room above it.
+   v174 (Frank 12/17 「起跳就是從4開始但兩件跟三件的話我就沒辦法標示了」): v173 shrank every step equally, so the
+   top lot already showed ×9 once the swipe passed the 40 px threshold and ×2/×3 could not be picked.
+   Now the early counts are measured from the 40 px threshold, 24 px each:
+   ×2 from 40 to 64, ×3 64–88, ×4 88–112, ×5 112–136 (the swipe starts at ×2 with a full ~24 px window).
+   After the early part, the remaining room above the finger (down to 4 px from the top edge) spreads the
+   remaining counts up to ×30, so ×30 is reached at the top: accelerating (24 px per step at first, shrinking
+   toward the top) when there is room, otherwise spread evenly so no count is skipped.
+   The early part ends at 136 px when the later counts still get ≥ ~1 px each; if the finger starts too high
+   for that (top lot), it ends at 112 (×2, ×3, ×4 at 24 px) or 88 (at least ×2 and ×3 at 24 px).
+   Sliding back below 40 px shows ×1 (the gesture itself still ends below 20 px, as before).
+   When there is room for 24 px per step all the way (start ≥ 716 px), every count keeps 24 px. */
+const QTY_SWIPE_TOP_MARGIN = 4;
+const QTY_SWIPE_FROM = FLOW_SWIPE_PX; // 40: the early counts start at the swipe threshold
 function qtySwipeValue(ds, pt) {
   const up = Math.max(0, ds.startY - pt.y);
-  return Math.max(1, Math.min(QTY_SWIPE_MAX, 1 + Math.floor(up / qtySwipeStepPx(ds))));
+  const S = QTY_SWIPE_STEP, MAX = QTY_SWIPE_MAX, TH = QTY_SWIPE_FROM;
+  const clampN = (n) => Math.max(1, Math.min(MAX, n));
+  if (up < TH) return 1;
+  const room = Math.max(TH + 1, ((ds && ds.startY) || 0) - QTY_SWIPE_TOP_MARGIN);
+  let E = TH + 2 * S, base = 4; // at least ×2 and ×3 get 24 px each
+  for (const k of [4, 3]) {
+    const cand = TH + k * S, b = 2 + k;
+    if (room - cand >= (MAX - b) * 1.0) { E = cand; base = b; break; }
+  }
+  if (up < E) return clampN(2 + Math.floor((up - TH) / S + 1e-9));
+  const M = MAX - base;
+  const R = room - E;
+  const u = Math.min(up, room) - E;
+  let c;
+  const a = 1 / S;
+  if (a * R >= M) c = u / S; // enough room to keep 24 px per step
+  else if (1 / (2 * M / R - a) >= 1.5) {
+    // accelerating: 24 px per step right after the early part, shrinking toward the top
+    const b = (M - a * R) / (R * R);
+    c = a * u + b * u * u;
+  } else c = M * u / R; // little room: even spread so every count stays reachable
+  return clampN(base + Math.floor(c + 1e-9));
 }
 function showQtySwipeBadge(pt, n) {
   let el = document.getElementById('qty-swipe-badge');

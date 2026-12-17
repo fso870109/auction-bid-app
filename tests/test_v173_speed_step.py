@@ -62,6 +62,8 @@ def set_rate(pg, r):
 def clear_rate(pg):
     pg.evaluate("()=>{ applyMachineRate('m1','morning',null,null); hideSpeedStrip(); }"); pg.wait_for_timeout(150)
 def lot(pg, id_): return pg.evaluate("(i)=>{const l=state.lots.find(x=>x.id===i); return [l.status, !!l.secondMarket, l.qty, l.machineId]}", id_)
+from qty_model_v174 import qty_v174
+V174 = False
 def step_for(y):
     return max(4, min(24, max(0, y - 8) / 29))
 def badge(pg): return pg.evaluate("()=>{const e=document.getElementById('qty-swipe-badge'); return e ? e.textContent : null}")
@@ -78,6 +80,7 @@ with sync_playwright() as p:
         T = kind + ' '
         pg = open_dev(b, kind)
         ver = pg.evaluate('APP_VERSION')
+        V174 = int(ver[1:]) >= 174
         ok(T + 'version >= v173', int(ver[1:]) >= 173, ver)
         base = info(pg)[0]
         # ---- speed step ----
@@ -158,7 +161,10 @@ with sync_playwright() as p:
         exp = 1 + int(96 / step + 1e-9)
         old = 1 + 96 // 24
         tch(pg, 'touchEnd'); pg.wait_for_timeout(450)
-        ok(T + f'mid lot (start y {y:.0f}): up 96 px → ×{exp} (step {step:.1f} px; old 24 px/step gave ×{old}); follows the v173 formula, never below the old value', bm == '×%d' % exp and exp >= old, bm)
+        if V174:  # v174: early counts measured from the 40 px threshold, 24 px each
+            ok(T + f'mid lot (start y {y:.0f}): up 96 px → ×4 (v174: ×2 40–64, ×3 64–88, ×4 88–112)', bm == '×4', bm)
+        else:
+            ok(T + f'mid lot (start y {y:.0f}): up 96 px → ×{exp} (step {step:.1f} px; old 24 px/step gave ×{old}); follows the v173 formula, never below the old value', bm == '×%d' % exp and exp >= old, bm)
         print('   mid lot step %.2f px (old 24)' % step)
         # lower lot: the lowest visible lot; record how close it stays to the old feel
         reset_lots(pg)
@@ -169,7 +175,10 @@ with sync_playwright() as p:
         step = step_for(y)
         exp = 1 + int(120 / step + 1e-9)
         tch(pg, 'touchEnd'); pg.wait_for_timeout(450)
-        ok(T + f'lower lot (start y {y:.0f}): up 120 px → ×{exp} (step {step:.1f} px; old ×6), step within 6..24', bl == '×%d' % exp and 6 <= step <= 24, bl)
+        if V174:  # v174: 120 px up → ×6 as before v173
+            ok(T + f'lower lot (start y {y:.0f}): up 120 px → ×5 (v174: ×5 112–136)', bl == '×5', bl)
+        else:
+            ok(T + f'lower lot (start y {y:.0f}): up 120 px → ×{exp} (step {step:.1f} px; old ×6), step within 6..24', bl == '×%d' % exp and 6 <= step <= 24, bl)
         print('   lower lot step %.2f px (old 24)' % step)
         # slide down still 流標 on the top lot
         reset_lots(pg)

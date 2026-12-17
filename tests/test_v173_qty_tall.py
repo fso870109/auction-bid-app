@@ -1,3 +1,4 @@
+# v174: counts are shifted to start at the 40 px threshold (×2 40–64, ×3 64–88 ...), 24 px per step on a tall screen.
 # v173: on a tall screen a lot with >= 704 px above the finger keeps the old 24 px per step (same feel as v167).
 import sys, os, json, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -28,9 +29,9 @@ with sync_playwright() as p:
         move_to(pg, x, y - 120, x, y - 264, 6); b2 = badge(pg)
         move_to(pg, x, y - 264, x, y - 144, 5); b3 = badge(pg)
         tch(pg, 'touchEnd'); pg.wait_for_timeout(450)
-        ok('tall: lot %s at y %.0f up 120 → ×6 as before' % (i, y), b1 == '×6', b1)
-        ok('tall: up 264 → ×12 as before', b2 == '×12', b2)
-        ok('tall: back down to 144 → ×7 as before', b3 == '×7', b3)
+        ok('tall: lot %s at y %.0f up 120 → ×5 (v174: early counts measured from the 40 px threshold, ×5 = 112–136)' % (i, y), b1 == '×5', b1)
+        ok('tall: up 264 → ×11 (v174: 24 px per step from the 40 px threshold)', b2 == '×11', b2)
+        ok('tall: back down to 144 → ×6 (v174)', b3 == '×6', b3)
     # top lot on the tall screen still reaches ×30
     reset_lots(pg)
     x, y = cell_center(pg, cell('L00'), 0.05)

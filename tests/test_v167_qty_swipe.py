@@ -45,9 +45,13 @@ def open_dev(b, kind, st=None):
 
 # v173: the px per step now depends on the space above the finger at the start:
 # step = clamp((startY − 8) / 29, 4, 24). Before v173 it was always 24 px.
+from qty_model_v174 import qty_v174
+# v174: first counts back to 24 px per step (×2 from 24, ×3 from 48 ...), then the rest of the room to ×30.
 V173 = False
+V174 = False
 def qexp(start_y, up):
     if not V173: return 1 + int(up // 24)
+    if V174: return qty_v174(start_y, up)
     step = max(4, min(24, max(0, start_y - 8) / 29))
     return max(1, min(30, 1 + int(up / step + 1e-9)))
 def X(start_y, up): return '×%d' % qexp(start_y, up)
@@ -84,6 +88,7 @@ with sync_playwright() as p:
         T = kind + ': '
         pg = open_dev(b, kind)
         V173 = int(pg.evaluate('APP_VERSION')[1:]) >= 173
+        V174 = int(pg.evaluate('APP_VERSION')[1:]) >= 174
         ok(T + 'version >= v167', int(pg.evaluate('APP_VERSION')[1:]) >= 167)
         # 1. hold + slide up 11×24 px → badge ×12 near the finger, fully on screen, no scroll; release → won ×12
         x, y = center(pg, cell('L04'), 0.75)
