@@ -12,6 +12,9 @@ def ok(n,c,x=''):
     if not c: fails.append(n)
 G="()=>[...document.querySelectorAll('.note-screen .item-pick-wrap:not(.in-sheet) .item-btn:not(.item-add)')].filter(b=>b.offsetParent).map(b=>b.dataset.name)"
 UPPER_NOW=['高麗菜','大白菜','包裝娃娃菜','白蘿蔔','胡蘿蔔','馬鈴薯','進口馬鈴薯','洋蔥','金絲菇','杏鮑菇','其他菇類','鴻喜菇','濕香菇','洋菇','香茅','秀珍菇','草菇','珊瑚菇','大陸妹','小白菜','地瓜葉','芥菜','菠菜','空心菜','芹菜','青江菜','芥藍','芥藍芽','茼蒿','油菜','莧菜','九層塔','香菜','皇宮菜','紅鳳菜','豌豆苗','過貓','水蓮','龍鬚菜','茴香','青花筍','巴西利']
+# v175: 包裝娃娃菜 and 香茅 moved from 大宗 to 水菜 (包裝娃娃菜 right after 芥菜, 香茅 right after 豌豆苗); still 42 buttons
+UPPER_NOW=[n for n in UPPER_NOW if n not in ('包裝娃娃菜','香茅')]
+UPPER_NOW.insert(UPPER_NOW.index('芥菜')+1,'包裝娃娃菜'); UPPER_NOW.insert(UPPER_NOW.index('豌豆苗')+1,'香茅')
 LOWER_BEFORE=['玉米','番茄','小黃瓜','花椰菜','絲瓜','地瓜','苦瓜','茄子','南瓜','青花菜','甜椒','蒲仔','大黃瓜','冬瓜','結頭菜','佛手瓜','蒜','櫛瓜','芋頭','竹筍','菜豆','筊白筍','四季豆','辣椒','薑','韭菜','萵筍','山藥','醜豆','秋葵','菜心','黑木耳','翼豆','甜豆','毛豆','韭菜花','皇帝豆','花生','紅花','蘆筍','牛蒡','虎豆','荷蘭豆','粉豆','金針花','黃櫛瓜','洛神花','熟筍','筍茸','筍片','筍乾']
 LOWER_NOW=LOWER_BEFORE[:LOWER_BEFORE.index('韭菜')+1]+['蔥']+LOWER_BEFORE[LOWER_BEFORE.index('韭菜')+1:]
 OLD_FLAGS={k:True for k in ['itemsMigratedV17','itemsMigratedV21','itemsMigratedV46','itemsMigratedV67','itemsMigratedV85','itemsMigratedV86','itemsMigratedV108','itemsMigratedV120','itemsMigratedV129','itemsMigratedV138']}

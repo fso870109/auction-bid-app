@@ -1,5 +1,9 @@
 # v147 (T-53): 包裝娃娃菜 sits right after 翡翠娃娃菜 in 芥菜's 細項 sheet (上半場水菜); same 分區 as 娃娃菜.
 import sys,os,json; sys.path.insert(0,'/workspace/auction-bid-app-notes'); from h import *
+# v175: 包裝娃娃菜 moved from 上半場大宗 (after 大白菜) to 上半場水菜 (after 芥菜), Frank 12/17 「包裝娃娃菜也是水菜區的東西」.
+# This file checks the old 大宗 placement, so it is superseded; colour / label / 3xxx / drag are covered by test_v175_custom_color.py.
+if not os.environ.get('RUN_SUPERSEDED'):
+    print('SKIP superseded by v175 (tests/test_v175_custom_color.py)'); sys.exit(0)
 URL=os.environ.get('URL_OVERRIDE',URL)
 SH=os.environ.get('SHOTS','/workspace/auction-bid-app-notes/shots-v147'); os.makedirs(SH,exist_ok=True)
 fails=[]

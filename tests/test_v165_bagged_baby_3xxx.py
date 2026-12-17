@@ -3,6 +3,10 @@
 # 號碼防呆 expects 3xxx; the 上半場 抄號 list filtered by 3 開頭 / 3 區 lists it (under 水菜),
 # the 1 開頭 / 1 區 list does not. 備註 分區 stays 大宗.
 import sys,os,json; sys.path.insert(0,'/workspace/auction-bid-app-notes'); from h import *
+# v175: 包裝娃娃菜 moved from 上半場大宗 (after 大白菜) to 上半場水菜 (after 芥菜), Frank 12/17 「包裝娃娃菜也是水菜區的東西」.
+# This file checks the old 大宗 placement, so it is superseded; colour / label / 3xxx / drag are covered by test_v175_custom_color.py.
+if not os.environ.get('RUN_SUPERSEDED'):
+    print('SKIP superseded by v175 (tests/test_v175_custom_color.py)'); sys.exit(0)
 URL=os.environ.get('URL_OVERRIDE',URL)
 SH=os.environ.get('SHOTS','/workspace/auction-bid-app-notes/v165-shots'); os.makedirs(SH,exist_ok=True)
 fails=[]

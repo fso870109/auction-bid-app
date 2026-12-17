@@ -32,20 +32,24 @@ def region(pg,v):
         pg.evaluate("(v)=>{modal=null; setLotRegion(v); render();}", v); pg.wait_for_timeout(300)
 def kp(pg,d):
     pg.locator(f'.keypad button[data-act="digit"][data-v="{d}"]').first.click(); pg.wait_for_timeout(250)
-def ctr(pg,n):
+def ctr(pg,n,scroll=True):
     b=pg.locator(f'.note-screen .item-pick-wrap:not(.in-sheet) .item-btn[data-name="{n}"]').first
-    b.scroll_into_view_if_needed(); bb=b.bounding_box(); return bb['x']+bb['width']/2, bb['y']+bb['height']/2
+    if scroll: b.scroll_into_view_if_needed()
+    bb=b.bounding_box(); return bb['x']+bb['width']/2, bb['y']+bb['height']/2
+def ctr_pair(pg,who,target):
+    # v175: 水菜 has two more buttons; bring the target in view first, then the source, then re-read the target
+    ctr(pg,target); x,y=ctr(pg,who); tx,ty=ctr(pg,target,scroll=False); return x,y,tx,ty
 def drag(pg,who,target):
     cdp=pg.context.new_cdp_session(pg)
     def touch(kind,x=None,y=None):
         cdp.send('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[] if kind=='touchEnd' else [{'x':x,'y':y}]})
-    x,y=ctr(pg,who); tx,ty=ctr(pg,target)
+    x,y,tx,ty=ctr_pair(pg,who,target)
     touch('touchStart',x,y); pg.wait_for_timeout(650)
     started=pg.evaluate("()=>!!(dragState&&dragState.kind==='item')")
     if not started:
         # retry once: a stale touch / animation can swallow the first hold
         touch('touchEnd'); pg.wait_for_timeout(500)
-        x,y=ctr(pg,who); tx,ty=ctr(pg,target)
+        x,y,tx,ty=ctr_pair(pg,who,target)
         touch('touchStart',x,y); pg.wait_for_timeout(700)
         started=pg.evaluate("()=>!!(dragState&&dragState.kind==='item')")
     for i in range(1,13):
@@ -53,7 +57,7 @@ def drag(pg,who,target):
     touch('touchEnd'); pg.wait_for_timeout(600)
     pg.evaluate("()=>render()"); pg.wait_for_timeout(300)
     return started
-LEAFY_DEFAULT=['大陸妹','小白菜','地瓜葉','芥菜','菠菜','空心菜','芹菜','青江菜','芥藍','芥藍芽','茼蒿','油菜','莧菜','九層塔','香菜','皇宮菜','紅鳳菜','豌豆苗','過貓','水蓮','龍鬚菜','茴香','青花筍','巴西利']
+LEAFY_DEFAULT=['大陸妹','小白菜','地瓜葉','芥菜','包裝娃娃菜','菠菜','空心菜','芹菜','青江菜','芥藍','芥藍芽','茼蒿','油菜','莧菜','九層塔','香菜','皇宮菜','紅鳳菜','豌豆苗','香茅','過貓','水蓮','龍鬚菜','茴香','青花筍','巴西利']  # v175: 包裝娃娃菜 (after 芥菜) and 香茅 (after 豌豆苗) are 水菜 now
 CUSTOM_LEAFY=['巴西利','茴香','水蓮','過貓','大陸妹','蔥','青花筍','豌豆苗']
 with sync_playwright() as p:
     b=browser(p)
@@ -65,7 +69,7 @@ with sync_playwright() as p:
         g=pg.evaluate(G)
         leafy=[n for n in g if n in LEAFY_DEFAULT]
         ok(f'{tag} grid: 龍鬚菜 right after 水蓮, 水菜 order otherwise default (42 buttons; v172 蔥 moved to 下半場)', len(g)==42 and leafy==LEAFY_DEFAULT and g[g.index('水蓮')+1]=='龍鬚菜', [len(g), leafy])
-        ok(f'{tag} grid: 大宗 part unchanged (包裝娃娃菜 after 大白菜)', g[:4]==['高麗菜','大白菜','包裝娃娃菜','白蘿蔔'], g[:4])
+        ok(f'{tag} grid: 大宗 part unchanged (v175: 包裝娃娃菜 moved to 水菜)', g[:4]==['高麗菜','大白菜','白蘿蔔','胡蘿蔔'], g[:4])  # v175: 包裝娃娃菜 moved to 水菜
         bt=pg.evaluate(BTN)
         ok(f'{tag} grid: 龍鬚菜 same size as 水蓮, plain (no ▾), group 水菜', bt and bt['rect'][2:]==bt['wl'][2:] and not bt['caret'] and bt['grp']=='水菜' and bt['text']=='龍鬚菜', bt)
         ok(f'{tag} grid: 龍鬚菜 green #2f6a32, different from 水蓮 paleGreen', bt and 'peel-green' in bt['cls'].split() and bt['bg']=='rgb(47, 106, 50)' and bt['wbg']=='rgb(198, 224, 168)', bt)
@@ -102,7 +106,7 @@ with sync_playwright() as p:
         pg=open_page(b,w,fs,base_state('morning'),url=URL,h=844)
         region(pg,'3')
         g3=pg.evaluate(G)
-        ok(f'{tag} 3 區: 龍鬚菜 listed right after 水蓮 under 水菜 (包裝娃娃菜 first)', '龍鬚菜' in g3 and g3[g3.index('水蓮')+1]=='龍鬚菜' and g3[0]=='包裝娃娃菜' and pg.evaluate(H)==['水菜'], [g3, pg.evaluate(H)])
+        ok(f'{tag} 3 區: 龍鬚菜 listed right after 水蓮 under 水菜 (包裝娃娃菜 first)', '龍鬚菜' in g3 and g3[g3.index('水蓮')+1]=='龍鬚菜' and g3[0]=='大陸妹' and g3[g3.index('芥菜')+1]=='包裝娃娃菜' and pg.evaluate(H)==['水菜'], [g3, pg.evaluate(H)])
         pg.evaluate("()=>{const b=[...document.querySelectorAll('.note-screen .item-btn')].find(b=>b.dataset.name==='龍鬚菜'); b.scrollIntoView({block:'center'});}"); pg.wait_for_timeout(200)
         pg.screenshot(path=f'{SH}/region3-longxucai-{w}-{int(fs*100)}.png')
         for d in '012': kp(pg,d)
@@ -178,7 +182,7 @@ def drag_checks(tag, pg_open, do_drag, shot):
     g=pg.evaluate(G); lf=leafy_of(g); sv=json.loads(pg.evaluate(SAVEDW) or 'null')
     ok(f'{tag} grid drag: hold arms the drag', stt)
     ok(f'{tag} grid drag: 龍鬚菜 moved up to 九層塔 / 紅鳳菜', lf.index('龍鬚菜')<lf.index('水蓮') and abs(lf.index('龍鬚菜')-lf.index(tgt))<=1, lf)
-    ok(f'{tag} grid drag: saved 水菜 order is the full list (all 24; v172 蔥 moved)', sv and len(sv)==24 and set(sv)==set(LEAFY_DEFAULT) and sv==lf, [sv, lf])
+    ok(f'{tag} grid drag: saved 水菜 order is the full list (all 24; v172 蔥 moved)', sv and len(sv)==26 and set(sv)==set(LEAFY_DEFAULT) and sv==lf, [sv, lf])
     pg.screenshot(path=f'{SH}/{shot}-grid-drag.png')
     pg.context.close()
     # 2) 3 區 list, default order: drag 龍鬚菜 down onto 巴西利
@@ -189,11 +193,11 @@ def drag_checks(tag, pg_open, do_drag, shot):
     g=pg.evaluate(G); sv=json.loads(pg.evaluate(SAVEDW) or 'null')
     ok(f'{tag} 3 區 drag: hold arms the drag', stt)
     ok(f'{tag} 3 區 drag: 龍鬚菜 moved down past 茴香', '龍鬚菜' in g and g.index('龍鬚菜')>g.index('茴香'), [g0[-6:], g[-6:]])
-    ok(f'{tag} 3 區 drag: saved 水菜 order is the full list, 包裝娃娃菜 not mixed in', sv and len(sv)==24 and set(sv)==set(LEAFY_DEFAULT) and sv==leafy_of(g), [sv, g])
+    ok(f'{tag} 3 區 drag: saved 水菜 order is the full list, 包裝娃娃菜 not mixed in', sv and len(sv)==26 and set(sv)==set(LEAFY_DEFAULT) and sv==leafy_of(g), [sv, g])
     pg.screenshot(path=f'{SH}/{shot}-region3-drag.png')
     region(pg,'')
     full=pg.evaluate(G)
-    ok(f'{tag} 3 區 drop: full grid shows the same 水菜 order', leafy_of(full)==leafy_of(g) and full[:4]==['高麗菜','大白菜','包裝娃娃菜','白蘿蔔'], [leafy_of(full), full[:4]])
+    ok(f'{tag} 3 區 drop: full grid shows the same 水菜 order', leafy_of(full)==leafy_of(g) and full[:4]==['高麗菜','大白菜','白蘿蔔','胡蘿蔔'], [leafy_of(full), full[:4]])
     pg.context.close()
     # 3) 3 區 list with a saved custom 水菜 order (+ custom 大宗): drag must not wipe it
     stt0=base_state('morning'); stt0['itemOrderByHalf']={"fruit":{},"morning":{"水菜":CUSTOM_FULL,"大宗":['洋蔥','高麗菜','大白菜','白蘿蔔','胡蘿蔔','馬鈴薯','進口馬鈴薯','金絲菇','杏鮑菇','其他菇類','鴻喜菇','濕香菇','洋菇','香茅','秀珍菇','草菇','珊瑚菇']},"afternoon":{}}
@@ -207,8 +211,8 @@ def drag_checks(tag, pg_open, do_drag, shot):
     after=pg.evaluate(G)
     lf_b=leafy_of(before); lf_a=leafy_of(after)
     ok(f'{tag} 3 區 custom: 龍鬚菜 moved', lf_a.index('龍鬚菜')!=lf_b.index('龍鬚菜'), [lf_b, lf_a])
-    ok(f'{tag} 3 區 custom: the rest of the custom 水菜 order is kept', [n for n in lf_a if n!='龍鬚菜']==[n for n in lf_b if n!='龍鬚菜'] and lf_b[:3]==['巴西利','茴香','水蓮'], [lf_b, lf_a])
-    ok(f'{tag} 3 區 custom: saved 水菜 order full (25) and equals the shown order', sv and len(sv)==24 and sv==lf_a, [sv, lf_a])
+    ok(f'{tag} 3 區 custom: the rest of the custom 水菜 order is kept', [n for n in lf_a if n!='龍鬚菜']==[n for n in lf_b if n!='龍鬚菜'] and [n for n in lf_b if n not in ('香茅','包裝娃娃菜')][:3]==['巴西利','茴香','水蓮'], [lf_b, lf_a])  # v175: 香茅 / 包裝娃娃菜 new in 水菜, merged into the old saved order
+    ok(f'{tag} 3 區 custom: saved 水菜 order full (25) and equals the shown order', sv and len(sv)==26 and sv==lf_a, [sv, lf_a])
     ok(f'{tag} 3 區 custom: saved 大宗 order untouched, 大宗 grid unchanged', pg.evaluate(SAVEDB)==bsaved and after[:len([n for n in before if n not in LEAFY_DEFAULT])]==[n for n in before if n not in LEAFY_DEFAULT], [bsaved, pg.evaluate(SAVEDB), before[:18], after[:18]])
     pg.context.close()
     # 4) typed 3 開頭 list: drag 龍鬚菜 up onto 水蓮's neighbour 過貓
@@ -217,7 +221,7 @@ def drag_checks(tag, pg_open, do_drag, shot):
     stt=do_drag(pg,'龍鬚菜','紅鳳菜')
     g=pg.evaluate(G); sv=json.loads(pg.evaluate(SAVEDW) or 'null')
     ok(f'{tag} typed 3… drag: hold arms and 龍鬚菜 moved up', stt and g.index('龍鬚菜')<g.index('水蓮'), g)
-    ok(f'{tag} typed 3… drag: saved 水菜 order full (25)', sv and len(sv)==24 and set(sv)==set(LEAFY_DEFAULT), sv)
+    ok(f'{tag} typed 3… drag: saved 水菜 order full (25)', sv and len(sv)==26 and set(sv)==set(LEAFY_DEFAULT), sv)
     pg.screenshot(path=f'{SH}/{shot}-typed3-drag.png')
     pg.context.close()
 

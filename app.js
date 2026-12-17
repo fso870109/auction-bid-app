@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v174';
+const APP_VERSION = 'v175';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -798,7 +798,8 @@ function renderItemPicker(half, opts) {
   const leadGroup = (!inSheet && !String(q || '').trim()) ? itemLeadGroup(h) : '';
   if (leadGroup) {
     crops = crops.filter((c) => cropRangeGroup(c) === leadGroup);
-    customs = customs.filter((n) => { const c = findCrop(n); return c && cropRangeGroup(c) === leadGroup; });
+    /* v175: a 自己輸入 name that abbreviates a catalog item (翡翠娃) follows that item's 號段 too. */
+    customs = customs.filter((n) => { const c = findCrop(n); return c ? cropRangeGroup(c) === leadGroup : customItemGroup(n, h) === leadGroup; });
     /* v165: a 號段-override button (包裝娃娃菜) shows under the 3 開頭 list's own heading. */
     crops = crops.map((c) => (RANGE_GROUP_OVERRIDE[c.n] && c.g !== leadGroup) ? Object.assign({}, c, { rangeHdr: leadGroup }) : c);
   }
@@ -808,6 +809,8 @@ function renderItemPicker(half, opts) {
     itemPickFilterKey = key;
   }
   const parts = [];
+  /* v175: colour for an unmatched 自己輸入 name = the 類別 the list shows (1/3 開頭, or the 場). */
+  const customListGroup = leadGroup || (h === 'fruit' ? '水果' : (h === 'afternoon' ? '瓜果' : ''));
   if (customs.length) {
     parts.push('<div class="item-group-h">自己輸入</div>');
     for (const name of customs) {
@@ -815,7 +818,7 @@ function renderItemPicker(half, opts) {
       const lotAttr = lotId ? ` data-id="${escapeHtml(lotId)}"` : '';
       const need = needBadgeHtml([name]);
       parts.push(
-        `<button type="button" draggable="false" class="item-btn custom${on}${need.cls}" data-act="pick-item" data-name="${escapeHtml(name)}" data-group="自己輸入"${lotAttr}>${escapeHtml(name)}${need.html}</button>`
+        `<button type="button" draggable="false" class="item-btn custom${on}${need.cls}${customPeelClass(name, h, customListGroup)}" data-act="pick-item" data-name="${escapeHtml(name)}" data-group="自己輸入"${lotAttr}>${escapeHtml(name)}${need.html}</button>`
       );
     }
   }
@@ -2138,6 +2141,63 @@ function peelClass(name) {
   return tone ? ` peel peel-${tone}` : '';
 }
 
+/* v175 (Frank 12/17 「選品項的左上角那兩個按鈕沒有顏色而且是水菜的位置」): 自己輸入 buttons
+   get a colour too. A typed name is matched to the catalog item it names or abbreviates
+   (翡翠娃 → 芥菜 翡翠娃娃菜, 有機小白菜 → 小白菜) and takes that button's colour; a name with
+   no match takes the colour of the 類別 it is listed under (備註 水菜 tab → 水菜 green).
+   The dashed border stays, so they still read as 自己輸入. */
+const CUSTOM_GROUP_TONE = { '水菜': 'midGreen', '大宗': 'cream', '瓜果': 'green', '醃製': 'brown', '水果': 'orange' };
+const CUSTOM_MATCH_SKIP = /^(其他|水耕|進口)/;
+const customMatchMemo = new Map();
+function customItemMatch(name, half) {
+  const n = String(name || '').trim();
+  if (!n) return null;
+  const memoKey = (half || '') + '|' + n;
+  if (customMatchMemo.has(memoKey)) return customMatchMemo.get(memoKey);
+  let out = null;
+  const direct = findCrop(n, half);
+  if (direct) out = { crop: direct, key: n };
+  else if (n.length >= 2) {
+    let bestScore = 0;
+    for (const c of catalogCrops(half)) {
+      if (c.legacy) continue;
+      const cands = [[c.l, c.n], [c.n, c.n]];
+      for (const a of c.a || []) cands.push([a, c.n]);
+      for (const v of c.s || []) {
+        cands.push([v.l, v.n]);
+        cands.push([v.n, v.n]);
+        for (const a of v.a || []) cands.push([a, v.n]);
+      }
+      for (const [label, key] of cands) {
+        const s = String(label || '');
+        if (s.length < 2 || CUSTOM_MATCH_SKIP.test(s)) continue;
+        let score = 0;
+        if (n.includes(s)) score = s.length;
+        else if (s.startsWith(n)) score = n.length;
+        if (score > bestScore || (score && score === bestScore && out && (c.v || 0) > (out.crop.v || 0))) {
+          bestScore = score;
+          out = { crop: c, key };
+        }
+      }
+    }
+  }
+  customMatchMemo.set(memoKey, out);
+  return out;
+}
+
+function customItemGroup(name, half) {
+  const m = customItemMatch(name, half);
+  return (m && m.crop && m.crop.g) || '';
+}
+
+function customPeelClass(name, half, listGroup) {
+  const m = customItemMatch(name, half);
+  let tone = '';
+  if (m) tone = peelToneOf(m.key) || peelCropTone(m.crop) || CUSTOM_GROUP_TONE[m.crop.g] || '';
+  if (!tone && listGroup) tone = CUSTOM_GROUP_TONE[listGroup] || '';
+  return tone ? ' peel peel-' + tone : '';
+}
+
 function resolveLotItem(item) {
   const name = canonicalItemName(item);
   if (!name) return { crop: null, variety: null };
@@ -2894,14 +2954,20 @@ function renderPlanGrid() {
   } else {
     const { tab, list } = planGridCrops(tabId);
     const parts = [];
+    /* v175: a 自己輸入 entry shows (coloured) in the tab of the 類別 it matches (翡翠娃 → 水菜 only);
+       a name with no match shows in every tab of its 場 like before. Names that are catalog
+       items / aliases now are left out, like the 抄號 list does. */
+    const builtPlan = catalogNameSet(tab.half);
     const customs = customItemsOf(tab.half)
       .map((n) => String(n || '').trim())
-      .filter((n) => n);
+      .filter((n) => n && !builtPlan.has(n))
+      .filter((n) => { const g = customItemGroup(n, tab.half); return !g || !tab.groups || tab.groups.includes(g); });
+    const tabGroup = tab.groups ? tab.groups[0] : (tab.half === 'fruit' ? '水果' : '');
     if (customs.length) {
       parts.push('<div class="item-group-h">自己輸入</div>');
       for (const name of customs) {
         const badge = planCountBadge(name);
-        parts.push(`<button type="button" draggable="false" class="item-btn custom${badge.cls}" data-act="plan-tap-item" data-name="${escapeHtml(name)}">${escapeHtml(name)}${badge.html}</button>`);
+        parts.push(`<button type="button" draggable="false" class="item-btn custom${badge.cls}${customPeelClass(name, tab.half, tabGroup)}" data-act="plan-tap-item" data-name="${escapeHtml(name)}">${escapeHtml(name)}${badge.html}</button>`);
       }
     }
     let lastGroup = null;
@@ -2915,7 +2981,7 @@ function renderPlanGrid() {
       const hasVars = shouldOpenVariants(crop, '');
       const n = cropPlanCount(crop);
       const badge = n > 0 ? { cls: ' has-plan-qty', html: `<span class="plan-grid-badge">×${n}</span>` } : planCountBadge(crop.l);
-      const main = `<button type="button" draggable="false" class="item-btn${badge.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(crop.l)}">${escapeHtml(crop.l)}${badge.html}</button>`;
+      const main = `<button type="button" draggable="false" class="item-btn${badge.cls}${peelClass(crop.n)}" data-act="plan-tap-item" data-name="${escapeHtml(crop.l)}">${gridBtnLabelHtml(crop.l)}${badge.html}</button>`; /* v175: 包裝/娃娃菜 on two lines here too */
       if (needsSize) {
         parts.push(`<div class="plan-item-cell">${main}<button type="button" class="plan-var-nudge" data-act="plan-open-size" data-crop="${escapeHtml(crop.n)}" aria-label="${escapeHtml(crop.l)} 大小"><span class="var-hit">▾</span></button></div>`);
       } else if (hasVars) {
@@ -4241,6 +4307,7 @@ function defaultState() {
     itemsMigratedV129: true,
     itemsMigratedV138: true,
     itemsMigratedV172: true,
+    itemsMigratedV175: true,
     dayCutoffHour: DEFAULT_DAY_CUTOFF_HOUR,
     lotsPerMin: DEFAULT_LOTS_PER_MIN,
     lotsPerMinAfternoon: AFTERNOON_LOTS_PER_MIN_DEFAULT,
@@ -4386,6 +4453,9 @@ function loadState() {
     }
     if (!saved.itemsMigratedV172) {
       migrateItemsV172(merged);
+    }
+    if (!saved.itemsMigratedV175) {
+      migrateItemsV175(merged);
     }
     for (const lot of merged.lots) {
       if (!['must', 'watch', 'skip'].includes(lot.priority)) lot.priority = 'watch';
@@ -6778,6 +6848,53 @@ function migrateItemsV172(merged) {
     }
   }
   merged.itemsMigratedV172 = true;
+}
+
+/* v175 (Frank 12/17 「香茅是屬於水菜區的東西」「包裝娃娃菜也是水菜區的東西」): 香茅 and
+   包裝娃娃菜 are 上半場水菜 buttons now (were 上半場大宗). Same 場, so custom entries, counts and
+   the use log stay; the saved 上半場 大宗 order drops them (the 水菜 order gets them at their
+   default place: 包裝娃娃菜 right after 芥菜, 香茅 by volume).
+   The 自己輸入 「娃娃菜」 that was typed in for it (Frank's screenshot: 水菜 tab, uncoloured) is the
+   same goods: 「娃娃菜」 is a 包裝娃娃菜 alias now, so that custom entry merges into the button
+   (its counts / use log / unfinished 備註 entries move to 包裝娃娃菜; lots and history keep the
+   stored name, which now reads as 包裝娃娃菜). Other custom entries (e.g. 翡翠娃) are kept. */
+const MOVE_TO_LEAFY_V175 = new Set(['香茅', '包裝娃娃菜']);
+const MERGE_CUSTOM_V175 = { '娃娃菜': '包裝娃娃菜' };
+function migrateItemsV175(merged) {
+  const order = merged.itemOrderByHalf && merged.itemOrderByHalf.morning;
+  if (order && typeof order === 'object') {
+    if (Array.isArray(order['大宗'])) {
+      order['大宗'] = order['大宗'].filter((n) => !MOVE_TO_LEAFY_V175.has(String(n || '').trim()));
+    }
+    if (Array.isArray(order['自己輸入'])) {
+      order['自己輸入'] = order['自己輸入'].filter((n) => !MERGE_CUSTOM_V175[String(n || '').trim()]);
+    }
+  }
+  if (merged.customItemsByHalf && typeof merged.customItemsByHalf === 'object') {
+    for (const half of Object.keys(merged.customItemsByHalf)) {
+      const arr = merged.customItemsByHalf[half];
+      if (!Array.isArray(arr)) continue;
+      merged.customItemsByHalf[half] = arr.filter((n) => !MERGE_CUSTOM_V175[String(n || '').trim()]);
+    }
+  }
+  if (Array.isArray(merged.customItems)) {
+    merged.customItems = merged.customItems.filter((n) => !MERGE_CUSTOM_V175[String(n || '').trim()]);
+  }
+  for (const [from, to] of Object.entries(MERGE_CUSTOM_V175)) {
+    if (merged.itemCounts && typeof merged.itemCounts === 'object') mergeCountKey(merged.itemCounts, from, to);
+    if (merged.itemCountsByHalf && typeof merged.itemCountsByHalf === 'object') {
+      for (const half of Object.keys(merged.itemCountsByHalf)) mergeCountKey(merged.itemCountsByHalf[half], from, to);
+    }
+    if (merged.itemUseLogByHalf && typeof merged.itemUseLogByHalf === 'object') {
+      for (const half of Object.keys(merged.itemUseLogByHalf)) mergeUseLogKey(merged.itemUseLogByHalf[half], from, to);
+    }
+  }
+  for (const p of merged.planItems || []) {
+    if (!p || p.done) continue;
+    const to = MERGE_CUSTOM_V175[String(p.text || '').trim()];
+    if (to) p.text = to;
+  }
+  merged.itemsMigratedV175 = true;
 }
 
 function migrateItemsV108(merged) {
@@ -9590,7 +9707,8 @@ function cropGroupOfName(name) {
 /* v165 (Frank 12/11 「包裝娃娃菜是在3開頭」): 包裝娃娃菜 keeps its 大宗 grid place next to
    大白菜 (g stays 大宗), but its 號段 is 3xxx like 水菜. Only the 號碼防呆 and the 上半場
    抄號 list filter by 1 / 3 開頭 use this 號段 group; 備註 分區, 統計 and colours keep g. */
-const RANGE_GROUP_OVERRIDE = { '包裝娃娃菜': '水菜' };
+/* v175: 包裝娃娃菜 is a 水菜 button itself now (g 水菜), so no override is needed; kept (empty) for the v165/v166 code paths. */
+const RANGE_GROUP_OVERRIDE = {};
 function cropRangeGroup(crop) {
   if (!crop) return '';
   return RANGE_GROUP_OVERRIDE[crop.n] || crop.g || '';
