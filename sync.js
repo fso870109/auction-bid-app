@@ -42,7 +42,10 @@ let syncLastOkAt = 0;       // last time we were confirmed in sync (hello / ack 
 let syncProbeTimer = null;
 let syncHiddenAt = 0;
 let syncTickTimer = null;
-const SYNC_PING_MS = 5000;
+/* v176 (Frank 12/20, fix 2): ping every 15 s instead of 5 s to save battery / radio wake-ups.
+   Still under SYNC_SILENT_MS (20 s): one missed pong reconnects on the next 3 s check, as before
+   a dead socket was caught within ~20 s. 20 s would race the silent check. */
+const SYNC_PING_MS = 15000;
 const SYNC_SILENT_MS = 20000;
 const SYNC_PROBE_MS = 2000;
 const SYNC_CHUNK_OPS = 120;
@@ -311,9 +314,44 @@ function fitSyncPill(el) {
   syncPillCompact = compact;
 }
 
+/* v176 (fix 2): the 3 s tick repainted the sync dot and re-measured the 場次 switch
+   (fitSyncPill) every time even when nothing changed. Remember what was painted and skip
+   all DOM writes / layout reads while it is the same. A new pill element (header re-rendered),
+   a changed status / text / detail, or another viewport width still repaints. */
+let syncDotPainted = null;
+let syncDotPaints = 0;
+let syncDotSkips = 0;
+function syncDotSame(a, b) {
+  if (!a || !b) return false;
+  for (const k in b) if (a[k] !== b[k]) return false;
+  return true;
+}
 function paintSyncDot(el) {
   if (!el) return;
   const label = syncDetailLabel();
+  const det = document.getElementById('sync-detail-status');
+  const key = {
+    el, det,
+    status: currentStatus(),
+    label,
+    short: syncShortLabel(),
+    hidden: !state.syncRoom,
+    w: window.innerWidth,
+    h: window.innerHeight,
+    compact: syncPillCompact,
+    kids: !!(el.querySelector('i') && el.querySelector('b')),
+  };
+  if (syncDotSame(syncDotPainted, key)) { syncDotSkips++; return; }
+  if (!det && syncDotPainted && syncDotPainted.el === el) {
+    // Only the 「最後同步 N 秒前」 wording changed and 設定 is closed (nothing visible
+    // changes): no DOM writes at all and no fitSyncPill layout measurement. The
+    // accessible label catches up on the next real repaint.
+    const vis = Object.assign({}, key, { label: syncDotPainted.label });
+    if (syncDotSame(syncDotPainted, vis)) {
+      syncDotSkips++;
+      return;
+    }
+  }
   el.className = 'sync-dot ' + currentStatus() + (syncPillCompact ? ' compact' : '');
   el.hidden = !state.syncRoom;
   el.setAttribute('aria-label', label);
@@ -324,11 +362,14 @@ function paintSyncDot(el) {
   const t = syncShortLabel();
   if (b.textContent !== t) b.textContent = t;
   fitSyncPill(el);
-  const det = document.getElementById('sync-detail-status');
   if (det) {
     det.className = 'sync-pill ' + currentStatus();
     det.textContent = label;
   }
+  key.compact = syncPillCompact;
+  key.kids = !!(el.querySelector('i') && el.querySelector('b'));
+  syncDotPainted = key;
+  syncDotPaints++;
 }
 
 function setSyncStatus(s) {
@@ -453,7 +494,10 @@ function syncSocketAlive() {
 /* v136: an iPhone home-screen app can keep a socket that looks open (readyState 1) after
    being locked; it is only trusted if the server spoke on it recently. While visible the
    ping/pong runs every 5 s, so a healthy socket is never stale. */
-const SYNC_VERIFIED_MS = 9000;
+/* v176: was 9000 with a 5 s ping. With a 15 s ping a healthy socket can be up to ~15 s
+   without a frame, so 「verified」 must cover one ping + margin, else coming back to the App
+   would replace a healthy socket. Kept below SYNC_SILENT_MS (20 s). */
+const SYNC_VERIFIED_MS = 18000;
 const SYNC_STALE_MS = SYNC_SILENT_MS + 5000;
 const SYNC_RECONNECT_MIN_MS = 2500;
 let syncLastFreshAt = 0;

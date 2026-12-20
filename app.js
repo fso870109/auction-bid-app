@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v175';
+const APP_VERSION = 'v176';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -9266,6 +9266,7 @@ async function enterPaddle() {
     closePlan(false, reusedPlanHist ? { skipHistory: true } : undefined);
   }
   paddleOpen = true;
+  clearWakeIdleTimer(); wakeIdleReleased = false; /* v176: 舉牌 keeps the screen on */
   maybeStartColumnFromPaddle();
   resetPaddleTaps();
   try {
@@ -9357,27 +9358,97 @@ function applyCssLandscapeIfNeeded() {
 }
 
 
+/* v176 (Frank 12/20 「為什麼在蘋果手機的情況下會那麼吃電量」, fix 1): every tap used to ask for a
+   new screen wake lock and drop the old one without releasing it (leak). And with 「保持螢幕亮著」
+   on, the screen never slept even when the App was left open untouched between auctions.
+   Now: one lock at a time (no new request while one is held or on its way), and after
+   WAKE_IDLE_MS without a tap / key the lock is released so the screen may sleep; the next
+   tap takes it again. 舉牌 keeps the screen on the whole time. Tests may shorten the idle
+   time with window.__wakeIdleMs. */
+const WAKE_IDLE_MS = 5 * 60 * 1000;
+let wakeLockPending = null;   // request in flight
+let wakeLockGen = 0;         // bumped on release: a request that finishes afterwards is dropped
+let wakeIdleTimer = null;
+let wakeLastActiveAt = Date.now();
+let wakeIdleReleased = false; // released because nobody touched the App for WAKE_IDLE_MS
+function wakeIdleMs() {
+  const n = Number(window.__wakeIdleMs);
+  return n > 0 ? n : WAKE_IDLE_MS;
+}
+function clearWakeIdleTimer() {
+  if (wakeIdleTimer) { clearTimeout(wakeIdleTimer); wakeIdleTimer = null; }
+}
+function armWakeIdleTimer() {
+  if (wakeIdleTimer || paddleOpen || wakeIdleReleased) return;
+  if (document.visibilityState !== 'visible' || (state && state.keepAwake === false)) return;
+  const left = Math.max(0, wakeIdleMs() - (Date.now() - wakeLastActiveAt));
+  wakeIdleTimer = setTimeout(onWakeIdle, left);
+}
+function onWakeIdle() {
+  wakeIdleTimer = null;
+  if (paddleOpen) return; // 舉牌: keep the screen on
+  const idle = Date.now() - wakeLastActiveAt;
+  if (idle < wakeIdleMs()) { armWakeIdleTimer(); return; } // touched since: wait the rest
+  if (document.visibilityState !== 'visible' || (state && state.keepAwake === false)) return;
+  wakeIdleReleased = true;
+  releaseWakeLock();
+}
+function noteWakeActivity() {
+  wakeLastActiveAt = Date.now();
+  if (wakeIdleReleased) {
+    wakeIdleReleased = false;
+    syncWakeLock();
+  }
+  armWakeIdleTimer();
+}
+
 function syncWakeLock() {
-  if (document.visibilityState !== 'visible' || (state && state.keepAwake === false)) {
+  if (document.visibilityState !== 'visible') {
+    clearWakeIdleTimer();
+    wakeIdleReleased = false; // back on screen counts as use: take the lock again
     if (!paddleOpen) releaseWakeLock();
     return;
   }
+  if (state && state.keepAwake === false) {
+    clearWakeIdleTimer();
+    if (!paddleOpen) releaseWakeLock();
+    return;
+  }
+  if (paddleOpen) {
+    clearWakeIdleTimer();
+    wakeIdleReleased = false;
+    requestWakeLock();
+    return;
+  }
+  if (wakeIdleReleased) return; // wait for the next tap
   requestWakeLock();
+  armWakeIdleTimer();
 }
 async function requestWakeLock() {
-  try {
-    if ('wakeLock' in navigator) {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => {
-        wakeLock = null;
+  if (!('wakeLock' in navigator)) return;
+  if (wakeLock && !wakeLock.released) return; // v176: already held, don't pile up locks
+  if (wakeLockPending) return wakeLockPending; // v176: one request at a time
+  const gen = wakeLockGen;
+  wakeLockPending = (async () => {
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (gen !== wakeLockGen || (wakeLock && !wakeLock.released)) {
+        try { await lock.release(); } catch { /* ignore */ }
+        return;
+      }
+      wakeLock = lock;
+      lock.addEventListener('release', () => {
+        if (wakeLock === lock) wakeLock = null;
       });
+    } catch {
+      if (gen === wakeLockGen) wakeLock = null;
     }
-  } catch {
-    wakeLock = null;
-  }
+  })();
+  try { await wakeLockPending; } finally { wakeLockPending = null; }
 }
 
 function releaseWakeLock() {
+  wakeLockGen++;
   try {
     wakeLock?.release();
   } catch {
@@ -14192,6 +14263,8 @@ function bind() {
   document.addEventListener('pointermove', onPaddleExitPointerMove, true);
   document.addEventListener('pointerup', onPaddleExitPointerUp, true);
   document.addEventListener('pointercancel', onPaddleExitPointerUp, true);
+  document.addEventListener('pointerdown', noteWakeActivity, { capture: true, passive: true }); /* v176 */
+  document.addEventListener('keydown', noteWakeActivity, { capture: true, passive: true }); /* v176 */
   document.addEventListener('click', (e) => { syncWakeLock(); onClick(e); maybeReloadForNewSW(); maybeRollAuctionDay(); });
   document.addEventListener('click', onSpeedStripClick);
   document.addEventListener('pointerdown', startPressFlash, { capture: true, passive: true });
@@ -14609,6 +14682,7 @@ function init() {
   setInterval(() => { try { if (purgeOldData()) render(); } catch { /* ignore */ } }, 30 * 60 * 1000);
   render();
   syncProgressTimer();
+  wakeLastActiveAt = Date.now();
   syncWakeLock();
 }
 
