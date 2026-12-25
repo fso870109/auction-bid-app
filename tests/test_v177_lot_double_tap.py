@@ -49,7 +49,7 @@ class Webkit:
 def run(d, T):
     pg = d.pg
     ver = pg.evaluate('APP_VERSION')
-    ok(T + 'version is v177', ver == 'v177', ver)
+    ok(T + 'version >= v177', int(ver[1:]) >= 177, ver)
     ok(T + '全體進度 off', pg.evaluate('()=>state.globalProgress') is False)
     pg.evaluate("()=>{window.__clicks=[]; document.addEventListener('click', e=>{window.__clicks.push(Math.round(performance.now()))}, true)}")
     # 1 single tap

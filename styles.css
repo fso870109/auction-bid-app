@@ -7807,3 +7807,9 @@ img, a, button, button * {
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* v178: auto-filled thousands digit in 「現在拍到哪一號？」 when 3 digits are typed */
+.cur-sheet .lot-display .num .cur-prefix {
+  color: var(--dim);
+  opacity: 0.75;
+}

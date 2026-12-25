@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v177';
+const APP_VERSION = 'v178';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -9226,6 +9226,30 @@ function bumpCurrent(machineId, delta) {
   offerAdoptIfNeeded();
 }
 
+/* v178 (Frank 12/25 「我點開來要打四位數能不能變成只打三位數然後又保留換區的彈性空間」):
+   in 「現在拍到哪一號？」, when the current number is 4 digits, typing exactly 3 new digits keeps the
+   thousands digit (3001: 142 → 3142, shown with a dimmed 3); typing 4 digits switches zone (6080 → 6080).
+   ⌫ / 清除 keep working on the typed digits; 確定 without typing keeps the current number. */
+function curLotPrefixOf(cur) {
+  const n = Number(cur);
+  if (cur == null || cur === '' || !Number.isFinite(n)) return '';
+  return n >= 1000 && n <= 9999 ? String(Math.floor(n / 1000)) : '';
+}
+function curLotPrefix(ed) {
+  if (!ed || ed.fresh || !ed.typedNew || !ed.prefix) return '';
+  return String(ed.value || '').length === 3 ? ed.prefix : '';
+}
+function curLotDisplayHtml(ed) {
+  const v = ed && ed.value ? String(ed.value) : '';
+  if (!v) return '----';
+  const pre = curLotPrefix(ed);
+  return (pre ? `<span class="cur-prefix">${escapeHtml(pre)}</span>` : '') + escapeHtml(v);
+}
+function curLotResolved(ed) {
+  const pre = curLotPrefix(ed);
+  return pre ? pre + String(ed.value) : ed.value;
+}
+
 function setCurrent(machineId, value) {
   const half = state.currentHalf;
   const n = parseInt(value, 10);
@@ -11805,6 +11829,7 @@ function renderModal() {
     const ed = editCurrent;
     if (!ed) return '';
     const m = machineById(ed.machineId);
+    const curPrefix = ed.prefix || ''; /* v178: thousands digit kept for 3-digit input ('' if current < 1000) */
     const nextSeg = nextSegmentOf(ed.machineId, state.currentHalf);
     const jumpRow = nextSeg
       ? `<button type="button" class="btn jump-sheet-btn" data-act="ec-jump" data-id="${escapeHtml(ed.machineId)}">這段拍完　跳到 ${jumpTargetOf(ed.machineId, state.currentHalf) ?? nextSeg.start}</button>`
@@ -11820,8 +11845,10 @@ function renderModal() {
     return `<div class="overlay" data-act="ec-cancel">
       <div class="sheet cur-sheet hand-${thumbHand()}" data-stop="1">
         <h3>現在拍到哪一號？</h3>
-        <p>${escapeHtml(m?.name || '')}　直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。長按「現在」可改這段起點。</p>
-        <div class="lot-display"><div class="num${ed.value ? '' : ' empty'}">${ed.value ? escapeHtml(ed.value) : '----'}</div></div>
+        <p>${escapeHtml(m?.name || '')}　${curPrefix
+          ? `打 3 位數沿用同區（如 142→${curPrefix}142），換區直接打 4 位數（如 6080）。`
+          : '直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。'}長按「現在」可改這段起點。</p>
+        <div class="lot-display"><div class="num${ed.value ? '' : ' empty'}">${curLotDisplayHtml(ed)}</div></div>
         ${jumpRow}
         <div class="keypad">${keypad}</div>
         <div class="sheet-actions">
@@ -12803,7 +12830,10 @@ function onClick(e) {
       editCurrent = {
         machineId: btn.dataset.id,
         value: currentOf(btn.dataset.id) != null ? String(currentOf(btn.dataset.id)) : '',
-        fresh: currentOf(btn.dataset.id) != null
+        fresh: currentOf(btn.dataset.id) != null,
+        /* v178: 4-digit current → remember its thousands digit for 3-digit input */
+        prefix: curLotPrefixOf(currentOf(btn.dataset.id)),
+        typedNew: false
       };
       modal = { type: 'edit-cur' };
       render();
@@ -12913,8 +12943,10 @@ function onClick(e) {
       if (editCurrent && editCurrent.fresh) {
         editCurrent.value = v;
         editCurrent.fresh = false;
+        editCurrent.typedNew = true; /* v178 */
         render();
       } else if (editCurrent && editCurrent.value.length < 4) {
+        if (!editCurrent.value) editCurrent.typedNew = true; /* v178: typing after 清除 / all ⌫ is new input */
         editCurrent.value += v;
         render();
       }
@@ -12934,7 +12966,7 @@ function onClick(e) {
       }
       break;
     case 'ec-ok':
-      if (editCurrent) setCurrent(editCurrent.machineId, editCurrent.value);
+      if (editCurrent) setCurrent(editCurrent.machineId, curLotResolved(editCurrent));
       break;
     case 'ec-cancel':
       editCurrent = null;
