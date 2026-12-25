@@ -45,7 +45,7 @@ def tap(pg):
     except Exception: pg.mouse.click(4, 400)
 
 def wake_checks(tag, pg):
-    ok(f'{tag} version v176', pg.evaluate('() => APP_VERSION') == 'v176', pg.evaluate('() => APP_VERSION'))
+    ok(f'{tag} version >= v176', int(pg.evaluate('() => APP_VERSION')[1:]) >= 176, pg.evaluate('() => APP_VERSION'))
     w0 = wk(pg)
     ok(f'{tag} lock held after load', w0['live'] == 1, w0)
     for i in range(10):

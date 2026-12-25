@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v176';
+const APP_VERSION = 'v177';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -1192,6 +1192,28 @@ let showSettings = false;
 let secondOpen = true;
 let progressPopId = null;
 let ignoreLotClick = false;
+/* v177 (Frank 12/25 「拍賣中，買到東西的貨號按鈕第一次初始切換狀態的時候改成雙擊才能切換」): in 拍賣中 a lot that is
+   still 未拍 (pending) only switches to 已標到 on a double tap: two taps on the same lot within
+   LOT_DOUBLE_TAP_MS. A single tap (e.g. a scroll the slow system turns into a tap) does nothing.
+   Lots already marked (已標到 / 沒標到 / 已搬貨 / 流標) keep single-tap cycling. Hold + swipe is unchanged. */
+const LOT_DOUBLE_TAP_MS = 450;
+let pendingLotTap = null; // { id, t } of the first tap on an unmarked lot
+function clearPendingLotTap() { pendingLotTap = null; }
+function lotNeedsDoubleTap(id) {
+  if (state.tab !== 'live' || showSettings) return false;
+  const lot = state.lots.find((l) => l.id === id);
+  return !!(lot && lot.status === 'pending');
+}
+/* true = this tap completes a double tap and may switch the lot */
+function acceptInitialLotTap(id) {
+  const now = Date.now();
+  if (pendingLotTap && pendingLotTap.id === id && now - pendingLotTap.t <= LOT_DOUBLE_TAP_MS) {
+    pendingLotTap = null;
+    return true;
+  }
+  pendingLotTap = { id, t: now };
+  return false;
+}
 let pressOrigin = null;
 let toastAction = null;
 let undoStack = null;
@@ -12171,6 +12193,7 @@ function onClick(e) {
   }
 
   const btn = t.closest('[data-act]');
+  if (!(btn && btn.dataset.act === 'cycle-lot')) clearPendingLotTap(); /* v177: a tap elsewhere drops the first tap */
   /* v161: a tap anywhere else closes the speed strip right away (its own 「回到自動」 is handled separately). */
   const ghostOfHold = ignoreBumpClick && Date.now() - speedStepHeldAt < 1500;
   if (speedStrip && !ghostOfHold && !(t.closest && t.closest('#speed-strip'))) hideSpeedStrip();
@@ -12585,8 +12608,12 @@ function onClick(e) {
     case 'cycle-lot':
       if (ignoreLotClick || dragState) {
         ignoreLotClick = false;
+        clearPendingLotTap(); /* v177 */
         break;
       }
+      if (lotNeedsDoubleTap(btn.dataset.id)) { /* v177 */
+        if (!acceptInitialLotTap(btn.dataset.id)) break;
+      } else clearPendingLotTap();
       cycleLotStatus(btn.dataset.id);
       break;
     case 'edit-subcode':
@@ -13706,6 +13733,7 @@ function clearIosSelection() {
 
 function startLotDrag(pt, cell, id) {
   if (dragState) return;
+  clearPendingLotTap(); /* v177: hold / swipe drops the first tap */
   clearIosSelection();
   clearPressTimers();
   ignoreLotClick = true;
@@ -14037,6 +14065,7 @@ function onPressMove(e, pt) {
   if (pressOrigin.cell && pressOrigin.id) {
     // Before the hold finishes, cancel and let the column scroll.
     if (dist2 > DRAG_SLOP * DRAG_SLOP) {
+      clearPendingLotTap(); /* v177: finger moved (scroll) drops the first tap */
       pressOrigin.cell.classList.remove('armed');
       clearPressTimers();
       pressOrigin = { x: pressOrigin.x, y: pressOrigin.y };
@@ -14271,6 +14300,7 @@ function bind() {
   document.addEventListener('scroll', (e) => {
     const t = e.target;
     if (t && t.classList && t.classList.contains('live-col-list')) updateLiveListOverflow();
+    clearPendingLotTap(); /* v177: scrolling drops the first tap */
   }, true);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onInput);
