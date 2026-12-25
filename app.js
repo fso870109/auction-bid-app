@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v178';
+const APP_VERSION = 'v179';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -9230,14 +9230,26 @@ function bumpCurrent(machineId, delta) {
    in 「現在拍到哪一號？」, when the current number is 4 digits, typing exactly 3 new digits keeps the
    thousands digit (3001: 142 → 3142, shown with a dimmed 3); typing 4 digits switches zone (6080 → 6080).
    ⌫ / 清除 keep working on the typed digits; 確定 without typing keeps the current number. */
-function curLotPrefixOf(cur) {
+/* v179 (Frank 12/25 「同區直接打二位數或是一位數我認為應該最好都有同樣的效果而不是只有打三位數」, clarified
+   「應該是要打8變成3008」「打幾號是幾號」「但是只有在打到4位數的時候換區這個想法蠻不錯的」):
+   when the current number is 4 digits, 1–3 fresh digits stay in the same thousands zone and the
+   missing middle digits are zeros: 3001 or 3142: 8 → 3008, 68 → 3068, 142 → 3142, 042 → 3042.
+   4 typed digits are used as is (6080 → 6080, zone switch). Current < 1000: no prefix. */
+function curLotThousandOf(cur) {
   const n = Number(cur);
   if (cur == null || cur === '' || !Number.isFinite(n)) return '';
   return n >= 1000 && n <= 9999 ? String(Math.floor(n / 1000)) : '';
 }
 function curLotPrefix(ed) {
-  if (!ed || ed.fresh || !ed.typedNew || !ed.prefix) return '';
-  return String(ed.value || '').length === 3 ? ed.prefix : '';
+  if (!ed || ed.fresh || !ed.typedNew || !ed.thousand) return '';
+  const len = String(ed.value || '').length;
+  if (len < 1 || len > 3) return '';
+  return String(ed.thousand) + '0'.repeat(3 - len);
+}
+function curLotHint(thousand) {
+  const t = String(thousand || '');
+  if (t) return `打 1～3 位數在 ${t}000 區補零（如 8→${t}008），換區直接打 4 位數（如 6080）。`;
+  return '直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。';
 }
 function curLotDisplayHtml(ed) {
   const v = ed && ed.value ? String(ed.value) : '';
@@ -11829,7 +11841,7 @@ function renderModal() {
     const ed = editCurrent;
     if (!ed) return '';
     const m = machineById(ed.machineId);
-    const curPrefix = ed.prefix || ''; /* v178: thousands digit kept for 3-digit input ('' if current < 1000) */
+    const curThousand = ed.thousand || ''; /* v179: thousands digit of a 4-digit current number ('' if < 1000) */
     const nextSeg = nextSegmentOf(ed.machineId, state.currentHalf);
     const jumpRow = nextSeg
       ? `<button type="button" class="btn jump-sheet-btn" data-act="ec-jump" data-id="${escapeHtml(ed.machineId)}">這段拍完　跳到 ${jumpTargetOf(ed.machineId, state.currentHalf) ?? nextSeg.start}</button>`
@@ -11845,9 +11857,7 @@ function renderModal() {
     return `<div class="overlay" data-act="ec-cancel">
       <div class="sheet cur-sheet hand-${thumbHand()}" data-stop="1">
         <h3>現在拍到哪一號？</h3>
-        <p>${escapeHtml(m?.name || '')}　${curPrefix
-          ? `打 3 位數沿用同區（如 142→${curPrefix}142），換區直接打 4 位數（如 6080）。`
-          : '直接輸入號碼。若這段已結束，輸入下一段第一號，例如 6080。'}長按「現在」可改這段起點。</p>
+        <p>${escapeHtml(m?.name || '')}　${curLotHint(curThousand)}長按「現在」可改這段起點。</p>
         <div class="lot-display"><div class="num${ed.value ? '' : ' empty'}">${curLotDisplayHtml(ed)}</div></div>
         ${jumpRow}
         <div class="keypad">${keypad}</div>
@@ -12831,8 +12841,8 @@ function onClick(e) {
         machineId: btn.dataset.id,
         value: currentOf(btn.dataset.id) != null ? String(currentOf(btn.dataset.id)) : '',
         fresh: currentOf(btn.dataset.id) != null,
-        /* v178: 4-digit current → remember its thousands digit for 3-digit input */
-        prefix: curLotPrefixOf(currentOf(btn.dataset.id)),
+        /* v179: remember the thousands digit so 1–3 typed digits stay in the same zone, zero-padded */
+        thousand: curLotThousandOf(currentOf(btn.dataset.id)),
         typedNew: false
       };
       modal = { type: 'edit-cur' };

@@ -1,3 +1,8 @@
+# v179: 1–2 digit input now also stays in the same thousands zone (zero-padded), and the subtitle changed.
+# Superseded; the v178 cases are covered (updated) by tests/test_v179_cur_lot_short_digits.py.
+import os, sys
+if not os.environ.get('RUN_SUPERSEDED'):
+    print('SKIP superseded by v179 (tests/test_v179_cur_lot_short_digits.py)'); sys.exit(0)
 # v178 (Frank 12/25 「我點開來要打四位數能不能變成只打三位數然後又保留換區的彈性空間」):
 # 「現在拍到哪一號？」 — when the current number is 4 digits, typing 3 digits keeps the thousands digit
 # (3001: 142 → 3142, shown with a dimmed 3); typing 4 digits switches zone (6080). ⌫ / 清除 work on typed digits.
