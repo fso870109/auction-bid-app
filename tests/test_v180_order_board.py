@@ -87,7 +87,7 @@ def run(pg, T, shots=False):
     # Room codes must be 6 digits or a 22+ char secret, so set the test room names after load.
     js(pg, "()=>{ state.globalProgress=false; state.syncRoom='TESTRM'; render(); }"); pg.wait_for_timeout(300)
     ver = js(pg, "()=>APP_VERSION")
-    ok(T + 'version is v180', ver == 'v180', ver)
+    ok(T + 'version is v180 or later', bool(ver) and ver.startswith('v') and int(ver[1:]) >= 180, ver)
     ok(T + '全體進度 off', js(pg, "()=>state.globalProgress") is False)
     tomorrow = js(pg, "()=>planTargetDay('tomorrow')")
 

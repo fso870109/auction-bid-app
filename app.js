@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v180';
+const APP_VERSION = 'v181';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -11689,9 +11689,24 @@ function orderBoardGridEntries() {
   return orderBoardLabelCache;
 }
 
+/* v181: Frank's approved exact 批菜板 → 選品項 labels. Checked before any other matching. */
+const ORDER_BOARD_NAME_MAP = {
+  '紅蘿': '胡蘿蔔',
+  '綠花': '青花菜',
+  '白花': '花椰菜',
+  '綠苦': '苦瓜',
+  '大A': '大陸妹',
+  '地散': '地瓜葉',
+  '卦菜': '芥菜',
+  '金針': '金絲菇',
+  '麻猴': '猴頭菇',
+  '白花筍': '芥藍芽'
+};
+
 function orderBoardPlanText(raw) {
   const original = String(raw || '').trim().replace(/\s+/g, ' ');
   if (!original) return '';
+  if (Object.prototype.hasOwnProperty.call(ORDER_BOARD_NAME_MAP, original)) return ORDER_BOARD_NAME_MAP[original];
   const canon = canonicalItemName(original) || original;
   const { labels, entries } = orderBoardGridEntries();
   if (labels.has(original)) return original;
