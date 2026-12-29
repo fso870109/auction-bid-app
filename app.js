@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v181';
+const APP_VERSION = 'v182';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -11700,7 +11700,8 @@ const ORDER_BOARD_NAME_MAP = {
   '卦菜': '芥菜',
   '金針': '金絲菇',
   '麻猴': '猴頭菇',
-  '白花筍': '芥藍芽'
+  '白花筍': '芥藍芽',
+  '馬鈴': '馬鈴薯'
 };
 
 function orderBoardPlanText(raw) {
@@ -11750,11 +11751,18 @@ function orderBoardNormKey(text) {
 
 function orderBoardAlreadyImported(text, sourceId, forDay) {
   const key = orderBoardNormKey(text);
+  const today = todayStr();
   return (state.planItems || []).some((p) => {
     if (!p || p.done) return false;
-    if (String(p.forDay || '') !== String(forDay || '')) return false;
-    if (sourceId && p.sourceId && p.sourceId === sourceId) return true;
-    return orderBoardNormKey(p.text) === key;
+    const day = String(p.forDay || '');
+    const sameDay = day === String(forDay || '');
+    /* v182: before 15:00, promoteMisfiledTomorrowPlans() moves imported 明日 items to today. */
+    const isToday = day === today;
+    if (sourceId && p.sourceId && p.sourceId === sourceId && (sameDay || isToday)) return true;
+    if (sameDay || (isToday && String(p.sourceId || '').startsWith('ob:'))) {
+      return orderBoardNormKey(p.text) === key;
+    }
+    return false;
   });
 }
 

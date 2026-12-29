@@ -161,10 +161,13 @@ def run(pg, T, shots=False):
     pg.locator('[data-act="ob-confirm"]').tap(); pg.wait_for_timeout(500)
     ok(T + 'modal closed after import', pg.locator('.ob-sheet').count() == 0)
     plans = js(pg, "()=>state.planItems.map(p=>({text:p.text, qty:p.qty, purpose:p.purpose||'retail', forDay:p.forDay, sourceId:p.sourceId, done:p.done}))")
+    # Existing behavior, kept in v182: before the cutoff, 明日 items move to 今日.
+    stored_day = js(pg, "()=>isBeforeDayCutoff() ? todayStr() : planTargetDay('tomorrow')")
+    ok(T + 'request uses 明日 date', any(('date=' + tomorrow) in c['url'] for c in mock.calls))
     exp = [
-        {'text': '九層塔', 'qty': 2, 'purpose': 'retail', 'forDay': tomorrow, 'sourceId': 'ob:蔥:九層', 'done': False},
-        {'text': '高麗菜', 'qty': 3, 'purpose': 'delivery', 'forDay': tomorrow, 'sourceId': 'ob:綜:高麗', 'done': False},
-        {'text': '蔥', 'qty': 1, 'purpose': 'retail', 'forDay': tomorrow, 'sourceId': 'ob:蔥:蔥', 'done': False},
+        {'text': '九層塔', 'qty': 2, 'purpose': 'retail', 'forDay': stored_day, 'sourceId': 'ob:蔥:九層', 'done': False},
+        {'text': '高麗菜', 'qty': 3, 'purpose': 'delivery', 'forDay': stored_day, 'sourceId': 'ob:綜:高麗', 'done': False},
+        {'text': '蔥', 'qty': 1, 'purpose': 'retail', 'forDay': stored_day, 'sourceId': 'ob:蔥:蔥', 'done': False},
     ]
     ok(T + 'planItems has exactly the 3 checked items', plans == exp, plans)
     pg.wait_for_timeout(1200)  # saveState writes localStorage soon (debounced)
@@ -181,7 +184,9 @@ def run(pg, T, shots=False):
     ok(T + 'already-imported rows unchecked', checks == [False, False, False, True], checks)
     ok(T + 'already-imported rows show 已匯入', dups == [True, True, True, False], dups)
     ok(T + 'confirm shows 1', '確認匯入（1 項）' in pg.locator('[data-act="ob-confirm"]').inner_text())
-    pg.locator('.ob-sheet [data-act="modal-cancel"]').last.tap(); pg.wait_for_timeout(300)
+    pg.locator('.ob-sheet .sheet-actions [data-act="modal-cancel"]').tap()
+    try: pg.wait_for_selector('.ob-sheet', state='detached', timeout=5000)
+    except Exception: pass
     ok(T + 'cancel closes preview', pg.locator('.ob-sheet').count() == 0)
     ok(T + 'cancel adds nothing', js(pg, "()=>state.planItems.length") == 3)
 

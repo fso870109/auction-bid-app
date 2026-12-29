@@ -20,7 +20,7 @@ def ok(n,c,x=''):
 def run(pg,T):
  pg.evaluate("()=>{state.globalProgress=false; state.syncRoom=''; state.planItems=[]; localStorage.setItem('ty-auction-bid-order-board-v1',JSON.stringify({pin:'246810',boundRoom:''})); openPlan(); render();}")
  pg.wait_for_timeout(200)
- ok(T+'version is v181',pg.evaluate("()=>APP_VERSION")=='v181',pg.evaluate("()=>APP_VERSION"))
+ ok(T+'version is v181 or later',int(pg.evaluate("()=>APP_VERSION")[1:])>=181,pg.evaluate("()=>APP_VERSION"))
  ok(T+'全體進度 off',pg.evaluate("()=>state.globalProgress") is False)
  data=pg.evaluate("""(cases)=>{
    const prev=planGridTab, pv=planVariantPick; const grid=[]; const cropLabels=new Set();
@@ -54,7 +54,7 @@ def run(pg,T):
      white:orderBoardPlanText('白花'),
      existing:['九層','娃娃菜','青蔥','高麗菜','測試菜甲'].map(orderBoardPlanText)};
  }""",CASES)
- ok(T+'explicit map contains exactly the 10 approved entries',data['map']=={i:t for _,i,t in CASES},data['map'])
+ ok(T+'explicit map contains exactly the 10 approved entries plus v182 馬鈴',data['map']==dict([(i,t) for _,i,t in CASES]+[('馬鈴','馬鈴薯')]),data['map'])
  for (row,item,target),r in zip(CASES,data['rows']):
    ok(T+f'{item} → {target}',r['mapped']==target,r)
    if target == '猴頭菇':
