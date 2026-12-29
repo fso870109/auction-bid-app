@@ -65,7 +65,7 @@ def run(b,p,iphone,hour):
  ok(T+'first preview has new checked items',[r['name'] for r in rows]==['馬鈴薯','九層塔','高麗菜'] and all(r['checked'] and not r['dup'] for r in rows),rows)
  pg.locator('[data-act="ob-confirm"]').tap();pg.wait_for_timeout(500)
  first=pg.evaluate("()=>state.planItems.map(p=>({id:p.id,text:p.text,forDay:p.forDay,sourceId:p.sourceId,done:p.done}))")
- expected=today if hour<15 else tomorrow
+ expected=tomorrow if hour<15 else today  # v184: next auction day; imported items keep that forDay
  ok(T+'first import saved to expected day (existing promotion unchanged)',[x['text'] for x in first]==['馬鈴薯','九層塔','高麗菜'] and all(x['forDay']==expected for x in first),first)
 
  rows=preview()

@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v183';
+const APP_VERSION = 'v184';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -11768,7 +11768,15 @@ function orderBoardAlreadyImported(text, sourceId, forDay) {
 }
 
 function orderBoardTargetDay() {
-  return planTargetDay('tomorrow');
+  /* v184: the next auction day (= delivery day). Before the 15:00 cutoff that is
+     calendar tomorrow (明日預計); after it 今日 has rolled forward, so it is todayStr(). */
+  return isBeforeDayCutoff() ? planTargetDay('tomorrow') : todayStr();
+}
+
+/* v184: which 備註 list an imported item with this forDay ends up in.
+   Imported items keep their forDay (they are not moved by promoteMisfiledTomorrowPlans). */
+function importPlanListLabel(forDay) {
+  return String(forDay || '') <= todayStr() ? '今日預計' : '明日預計';
 }
 
 function renderOrderBoardButton() {
@@ -11890,7 +11898,7 @@ function renderOrderBoardModal() {
   return '<div class="overlay" data-act="modal-cancel">'
     + '<div class="sheet ob-sheet" data-stop="1">'
     + '<h3>從批菜板匯入</h3>'
-    + '<p class="ob-head-sub">明日預計　' + escapeHtml(dayLbl) + (m.rows.length ? '　共 ' + m.rows.length + ' 項' : '') + '</p>'
+    + '<p class="ob-head-sub">' + importPlanListLabel(m.forDay) + '　' + escapeHtml(dayLbl) + (m.rows.length ? '　共 ' + m.rows.length + ' 項' : '') + '</p>'
     + body
     + '</div></div>';
 }
@@ -11917,7 +11925,7 @@ function confirmOrderBoardImport() {
       forDay,
       done: false,
       doneOn: '',
-      createdOn: today,
+      createdOn: forDay, /* v184: keep imported next-auction-day items out of the morning 明日→今日 promotion */
       qty: r.qty,
       doneBy: '',
       lockCount: 0,
@@ -12186,7 +12194,7 @@ function renderLineOrdersModal() {
   return '<div class="overlay" data-act="modal-cancel">'
     + '<div class="sheet ob-sheet lo-sheet" data-stop="1">'
     + '<h3>從LINE訂單匯入</h3>'
-    + '<p class="ob-head-sub">明日預計　' + escapeHtml(m.forDay) + (m.rows.length ? '　共 ' + m.rows.length + ' 項' : '') + '</p>'
+    + '<p class="ob-head-sub">' + importPlanListLabel(m.forDay) + '　' + escapeHtml(m.forDay) + (m.rows.length ? '　共 ' + m.rows.length + ' 項' : '') + '</p>'
     + body
     + '</div></div>';
 }
@@ -12213,7 +12221,7 @@ function confirmLineOrdersImport() {
       forDay,
       done: false,
       doneOn: '',
-      createdOn: today,
+      createdOn: forDay, /* v184: keep imported next-auction-day items out of the morning 明日→今日 promotion */
       qty: r.qty,
       doneBy: '',
       lockCount: 0,

@@ -89,7 +89,8 @@ def run(pg, T, shots=False):
     ver = js(pg, "()=>APP_VERSION")
     ok(T + 'version is v180 or later', bool(ver) and ver.startswith('v') and int(ver[1:]) >= 180, ver)
     ok(T + '全體進度 off', js(pg, "()=>state.globalProgress") is False)
-    tomorrow = js(pg, "()=>planTargetDay('tomorrow')")
+    # v184: imports target the next auction day (calendar tomorrow), not 明日預計.
+    tomorrow = js(pg, "()=>addDaysIso(calendarDayStr(), 1)")
 
     # 1. unconfigured: settings shows 未設定, no import button
     open_settings(pg)
@@ -162,7 +163,8 @@ def run(pg, T, shots=False):
     ok(T + 'modal closed after import', pg.locator('.ob-sheet').count() == 0)
     plans = js(pg, "()=>state.planItems.map(p=>({text:p.text, qty:p.qty, purpose:p.purpose||'retail', forDay:p.forDay, sourceId:p.sourceId, done:p.done}))")
     # Existing behavior, kept in v182: before the cutoff, 明日 items move to 今日.
-    stored_day = js(pg, "()=>isBeforeDayCutoff() ? todayStr() : planTargetDay('tomorrow')")
+    # v184: imported items keep forDay = next auction day (no morning promotion).
+    stored_day = tomorrow
     ok(T + 'request uses 明日 date', any(('date=' + tomorrow) in c['url'] for c in mock.calls))
     exp = [
         {'text': '九層塔', 'qty': 2, 'purpose': 'retail', 'forDay': stored_day, 'sourceId': 'ob:蔥:九層', 'done': False},

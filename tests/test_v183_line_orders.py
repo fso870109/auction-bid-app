@@ -79,6 +79,7 @@ def run(b, p, iphone, hour, shots=False):
     market = cal + datetime.timedelta(days=1 if hour >= 15 else 0)
     today = market.isoformat()
     tomorrow = (market + datetime.timedelta(days=1)).isoformat()
+    nextday = (cal + datetime.timedelta(days=1)).isoformat()  # v184 next auction day
     st = base_state('morning', tab='note'); st['day'] = today; st['planItems'] = []
     if iphone:
         dev = dict(p.devices['iPhone 14']); dev['viewport'] = {'width': 390, 'height': 844}
@@ -135,7 +136,7 @@ window.Date=F;})();""" % (cal.year, cal.month - 1, cal.day, hour))
     btn.first.tap()
     pg.wait_for_selector('.lo-sheet', timeout=5000); pg.wait_for_timeout(300)
     ok(T + 'one API call with X-Pin', len(mock.calls) == 1 and mock.calls[0]['pin'] == FAKE_PIN, mock.calls)
-    ok(T + 'request passes ?date=明日預計 date', mock.calls and ('date=' + tomorrow) in mock.calls[0]['url'], mock.calls)
+    ok(T + 'request passes ?date=明日預計 date', mock.calls and ('date=' + nextday) in mock.calls[0]['url'], mock.calls)  # v184: next auction day
     rows = rows_of(pg)
     ok(T + 'preview 4 rows mapped', [r['name'] for r in rows] == ['高麗菜', '胡蘿蔔', '美生菜', '韭菜'], rows)
     ok(T + 'default purpose 交貨', [r['purpose'] for r in rows] == ['交貨'] * 4, rows)
@@ -145,7 +146,7 @@ window.Date=F;})();""" % (cal.year, cal.month - 1, cal.day, hour))
     ok(T + 'mixed 箱/件 kept in note', '1箱+2件' in rows[2]['note'] and '碳烤吐司、拉亞漢堡' in rows[2]['note'], rows[2])
     ok(T + 'fractional qty rounded, original noted', rows[3]['qty'] == '×1' and '原數量 0.5' in rows[3]['note'], rows[3])
     head = pg.locator('.lo-sheet').inner_text()
-    ok(T + 'header title + 明日預計 date + count', '從LINE訂單匯入' in head and tomorrow in head and '共 4 項' in head, head[:100])
+    ok(T + 'header title + 明日預計 date + count', '從LINE訂單匯入' in head and nextday in head and '共 4 項' in head, head[:100])  # v184
     pg.screenshot(path=os.path.join(SHOTS, T.split(':')[0] + '-preview.png'))
     lay = js(pg, """()=>{const s=document.querySelector('.lo-sheet'); const r=s.getBoundingClientRect();
       const bs=[...s.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
@@ -161,11 +162,11 @@ window.Date=F;})();""" % (cal.year, cal.month - 1, cal.day, hour))
     pg.locator('[data-act="lo-confirm"]').tap(); pg.wait_for_timeout(500)
     ok(T + 'sheet closed', pg.locator('.lo-sheet').count() == 0)
     plans = js(pg, "()=>state.planItems.map(p=>({text:p.text,qty:p.qty,purpose:p.purpose,forDay:p.forDay,sourceId:p.sourceId,done:p.done}))")
-    stored = today if hour < 15 else tomorrow
+    stored = nextday  # v184: next auction day, kept (no morning promotion)
     exp = [
-        {'text': '高麗菜', 'qty': 3, 'purpose': 'delivery', 'forDay': stored, 'sourceId': 'line:' + tomorrow + ':高麗菜', 'done': False},
-        {'text': '胡蘿蔔', 'qty': 1, 'purpose': 'retail', 'forDay': stored, 'sourceId': 'line:' + tomorrow + ':胡蘿蔔', 'done': False},
-        {'text': '美生菜', 'qty': 3, 'purpose': 'delivery', 'forDay': stored, 'sourceId': 'line:' + tomorrow + ':美生菜', 'done': False},
+        {'text': '高麗菜', 'qty': 3, 'purpose': 'delivery', 'forDay': stored, 'sourceId': 'line:' + nextday + ':高麗菜', 'done': False},
+        {'text': '胡蘿蔔', 'qty': 1, 'purpose': 'retail', 'forDay': stored, 'sourceId': 'line:' + nextday + ':胡蘿蔔', 'done': False},
+        {'text': '美生菜', 'qty': 3, 'purpose': 'delivery', 'forDay': stored, 'sourceId': 'line:' + nextday + ':美生菜', 'done': False},
     ]
     ok(T + 'planItems: 3 checked rows, purpose, sourceId line:<明日>:<name>', plans == exp, plans)
     ok(T + 'toast 已從LINE訂單匯入 3 項', '已從LINE訂單匯入 3 項' in toast_text(pg), toast_text(pg))
