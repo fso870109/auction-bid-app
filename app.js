@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v182';
+const APP_VERSION = 'v183';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -3524,6 +3524,7 @@ function renderPlanScreen() {
       <div class="plan-body">
         ${(todayItems.length || !planGridOpen) ? section('今日預計', planGridOpen ? '' : '昨天記下的會留在這裡，開始新的一天也不會清掉。要一次清掉請按清除。', todayItems, 'today') : ''}
         ${renderOrderBoardButton()}
+        ${renderLineOrdersButton()}
         ${(tomorrowItems.length || !planGridOpen) ? section('明日預計', planGridOpen ? '' : '先記下來，明天會自動變成今日預計。', tomorrowItems, 'tomorrow') : ''}
         ${doneItems.length ? section('已完成', '', doneItems, 'done') : ''}
         ${(!planGridOpen && items.length) ? '<button type="button" class="plan-clear-all" data-act="plan-clear" data-v="all">全部清除</button>' : ''}
@@ -11931,6 +11932,302 @@ function confirmOrderBoardImport() {
   render();
 }
 
+/* v183: LINE訂單連動 — import confirmed 蔬菜批發系統 orders (lines in 箱/件) as 交貨.
+   Same pattern as v180 批菜板: the PIN lives only in this phone's localStorage
+   (never in state, never synced) and is bound to the room at save time. */
+const LINE_ORDERS_API_URL = 'https://veg-delivery-feed.gokidsouting-tw.workers.dev/api/delivery-items';
+const LINE_ORDERS_KEY = 'ty-auction-bid-line-orders-v1';
+const LINE_ORDERS_MISMATCH_MSG = '目前房間與LINE訂單連動綁定的房間不同，為避免匯錯房間已擋下，請到設定重新確認。';
+let lineOrdersBusy = false;
+let lineOrdersPinDraft = '';
+
+function lineOrdersApiUrl() {
+  try {
+    if (typeof window.__lineOrdersApiUrl === 'string' && window.__lineOrdersApiUrl) return window.__lineOrdersApiUrl;
+  } catch { /* ignore */ }
+  return LINE_ORDERS_API_URL;
+}
+
+function lineOrdersConfig() {
+  try {
+    const raw = localStorage.getItem(LINE_ORDERS_KEY);
+    if (!raw) return null;
+    const cfg = JSON.parse(raw);
+    if (!cfg || typeof cfg !== 'object') return null;
+    const pin = String(cfg.pin || '').trim();
+    if (!pin) return null;
+    return { pin, boundRoom: String(cfg.boundRoom || '') };
+  } catch {
+    return null;
+  }
+}
+
+function lineOrdersRoomMismatch(cfg) {
+  return !!cfg && String(cfg.boundRoom || '') !== orderBoardCurrentRoom();
+}
+
+function renderLineOrdersSettings() {
+  const cfg = lineOrdersConfig();
+  const room = orderBoardCurrentRoom();
+  let status = '未設定';
+  let cls = '';
+  if (cfg) {
+    status = cfg.boundRoom ? '已啟用（綁定房間：' + cfg.boundRoom + '）' : '已啟用（僅本機）';
+    cls = ' ok';
+  }
+  const mismatch = lineOrdersRoomMismatch(cfg)
+    ? '<p class="ob-mismatch" id="lo-mismatch">⚠ 目前房間（' + escapeHtml(room || '未加入房間') + '）和綁定的房間（'
+      + escapeHtml(cfg.boundRoom || '僅本機') + '）不同，匯入會被擋下。確認是你的房間後，按「儲存並綁定此房間」重新綁定。</p>'
+    : '';
+  return '<div class="setting-block ob-settings" id="line-orders-settings">'
+    + '<h2>LINE訂單連動</h2>'
+    + '<p class="ob-status' + cls + '" id="lo-status">' + escapeHtml(status) + '</p>'
+    + mismatch
+    + '<input id="lo-pin" class="ob-pin-input" type="password" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false"'
+    + ' placeholder="' + (cfg ? '已儲存，要更換再輸入新的 PIN' : '輸入LINE訂單 PIN') + '" value="' + escapeHtml(lineOrdersPinDraft) + '" data-act="lo-pin" aria-label="LINE訂單 PIN" />'
+    + '<div class="ob-btn-row">'
+    + '<button type="button" class="btn primary" data-act="lo-save">儲存並綁定此房間</button>'
+    + (cfg ? '<button type="button" class="btn" data-act="lo-clear">清除連動</button>' : '')
+    + '</div>'
+    + '<p class="empty-hint" style="text-align:left;padding:8px 0 0;line-height:1.45">PIN 只存在這支手機，不會同步給房間裡的其他手機。存好後，備註頁會出現「從LINE訂單匯入」，可把蔬菜批發系統已確認訂單裡單位是「箱」或「件」的品項，用「交貨」匯入明日預計。</p>'
+    + '</div>';
+}
+
+function saveLineOrdersConfig() {
+  const inp = document.getElementById('lo-pin');
+  const typed = String((inp && inp.value) || lineOrdersPinDraft || '').trim();
+  const prev = lineOrdersConfig();
+  const pin = typed || (prev && prev.pin) || '';
+  if (!pin) {
+    toast('請先輸入LINE訂單 PIN');
+    return;
+  }
+  const room = orderBoardCurrentRoom();
+  try {
+    localStorage.setItem(LINE_ORDERS_KEY, JSON.stringify({ pin, boundRoom: room }));
+  } catch {
+    toast('這支手機無法儲存設定');
+    return;
+  }
+  lineOrdersPinDraft = '';
+  if (inp) inp.value = '';
+  toast(room ? '已儲存，綁定房間 ' + room : '已儲存（僅本機）');
+  buzz(24);
+  render();
+}
+
+function clearLineOrdersConfig() {
+  try { localStorage.removeItem(LINE_ORDERS_KEY); } catch { /* ignore */ }
+  lineOrdersPinDraft = '';
+  toast('已清除LINE訂單連動');
+  render();
+}
+
+/* v183: Frank confirmed 紅蘿蔔 → 胡蘿蔔; 美生菜 stays 美生菜 (「美生菜就是美生菜」). */
+const LINE_ORDERS_NAME_MAP = {
+  '紅蘿蔔': '胡蘿蔔'
+};
+
+function lineOrdersPlanText(raw) {
+  const original = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!original) return '';
+  if (Object.prototype.hasOwnProperty.call(LINE_ORDERS_NAME_MAP, original)) return LINE_ORDERS_NAME_MAP[original];
+  if (original === '美生菜') return '美生菜';
+  return orderBoardPlanText(original);
+}
+
+function lineOrdersQty(it) {
+  const n = Number(it && it.qty);
+  if (it && it.qty != null && Number.isFinite(n) && n > 0) return Math.min(99, Math.max(1, Math.round(n)));
+  return 1;
+}
+
+function lineOrdersAlreadyImported(text, sourceId, forDay) {
+  const key = orderBoardNormKey(text);
+  const today = todayStr();
+  return (state.planItems || []).some((p) => {
+    if (!p || p.done) return false;
+    const day = String(p.forDay || '');
+    const sameDay = day === String(forDay || '');
+    const isToday = day === today;
+    const sid = String(p.sourceId || '');
+    /* before 15:00, promoteMisfiledTomorrowPlans() moves imported 明日 items to today. */
+    if (sourceId && sid === sourceId && (sameDay || isToday)) return true;
+    if (sid.startsWith('line:') && (sameDay || isToday)) return orderBoardNormKey(p.text) === key;
+    return false;
+  });
+}
+
+function lineOrdersOnBoard(text, forDay) {
+  const key = orderBoardNormKey(text);
+  const today = todayStr();
+  return (state.planItems || []).some((p) => p && !p.done && String(p.sourceId || '').startsWith('ob:')
+    && (String(p.forDay || '') === String(forDay || '') || String(p.forDay || '') === today)
+    && orderBoardNormKey(p.text) === key);
+}
+
+function renderLineOrdersButton() {
+  if (!lineOrdersConfig()) return '';
+  return '<button type="button" class="ob-import-btn lo-import-btn" data-act="lo-import"' + (lineOrdersBusy ? ' disabled' : '') + '>'
+    + (lineOrdersBusy ? '讀取LINE訂單中…' : '從LINE訂單匯入') + '</button>';
+}
+
+async function startLineOrdersImport() {
+  const cfg = lineOrdersConfig();
+  if (!cfg) return;
+  if (lineOrdersBusy) return;
+  if (lineOrdersRoomMismatch(cfg)) {
+    toast(LINE_ORDERS_MISMATCH_MSG, 5000);
+    return;
+  }
+  const targetDay = orderBoardTargetDay();
+  const url = lineOrdersApiUrl() + '?date=' + encodeURIComponent(targetDay);
+  lineOrdersBusy = true;
+  render();
+  let res;
+  try {
+    res = await orderBoardFetch(url, cfg.pin);
+  } catch (e) {
+    lineOrdersBusy = false;
+    render();
+    toast('連不上LINE訂單，請檢查網路後再試', 4000);
+    return;
+  }
+  lineOrdersBusy = false;
+  if (res.status === 401) {
+    render();
+    toast('LINE訂單 PIN 不正確，請到設定重新輸入', 4500);
+    return;
+  }
+  if (!res.ok) {
+    render();
+    toast('LINE訂單讀取失敗（' + res.status + '），請稍後再試', 4000);
+    return;
+  }
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    render();
+    toast('LINE訂單回傳的資料讀不懂，請稍後再試', 4000);
+    return;
+  }
+  if (!data || data.ok !== true || !Array.isArray(data.items)) {
+    render();
+    toast('LINE訂單讀取失敗' + (data && data.error ? '：' + String(data.error).slice(0, 40) : ''), 4000);
+    return;
+  }
+  if (lineOrdersRoomMismatch(lineOrdersConfig())) {
+    render();
+    toast(LINE_ORDERS_MISMATCH_MSG, 5000);
+    return;
+  }
+  const forDay = (typeof data.forDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.forDay)) ? data.forDay : targetDay;
+  const merged = new Map();
+  for (const it of data.items) {
+    if (!it || !String(it.item || '').trim()) continue;
+    const unit = String(it.unit || '');
+    if (unit && !/箱|件/.test(unit)) continue;
+    const text = lineOrdersPlanText(it.item);
+    const key = orderBoardNormKey(text);
+    const rests = Array.isArray(it.restaurants) ? it.restaurants.map((x) => String(x || '').trim()).filter(Boolean) : [];
+    const n = Number(it.qty);
+    const qtyOk = it.qty != null && Number.isFinite(n) && n > 0;
+    if (!merged.has(key)) merged.set(key, { text, raws: [], qty: 0, qtyOk: true, rests: [], units: [], frac: [] });
+    const m = merged.get(key);
+    const raw = String(it.item).trim();
+    if (raw !== text && !m.raws.includes(raw)) m.raws.push(raw);
+    if (qtyOk) { m.qty += n; if (!Number.isInteger(n)) m.frac.push(String(n)); } else m.qtyOk = false;
+    for (const rn of rests) if (!m.rests.includes(rn)) m.rests.push(rn);
+    if (it.unitDetail) m.units.push(String(it.unitDetail));
+    else if (unit) m.units.push((qtyOk ? String(n) : '') + unit);
+  }
+  const rows = [...merged.values()].map((m) => {
+    const sourceId = 'line:' + forDay + ':' + m.text;
+    const bits = [];
+    if (m.rests.length) bits.push(m.rests.join('、'));
+    const units = [...new Set(m.units)];
+    if (units.some((u) => /箱/.test(u)) && (units.length > 1 || units.some((u) => /\+/.test(u) || /件/.test(u)))) bits.push(units.join('+'));
+    else if (units.length === 1 && /箱$/.test(units[0])) bits.push(units[0]);
+    if (m.raws.length) bits.push('LINE訂單：' + m.raws.join('、'));
+    if (m.frac.length) bits.push('原數量 ' + m.frac.join('+'));
+    if (!m.qtyOk && !m.frac.length) bits.push('數量未填，先算 1');
+    const dup = lineOrdersAlreadyImported(m.text, sourceId, forDay);
+    const onBoard = !dup && lineOrdersOnBoard(m.text, forDay);
+    const qty = m.qtyOk && m.qty > 0 ? Math.min(99, Math.max(1, Math.round(m.qty))) : 1;
+    return { text: m.text, sourceId, qty, note: bits.join('・'), dup, onBoard, checked: !dup, purpose: 'delivery' };
+  });
+  modal = { type: 'line-orders', forDay, rows };
+  render();
+}
+
+function renderLineOrdersModal() {
+  const m = modal;
+  const n = m.rows.filter((r) => r.checked).length;
+  let body;
+  if (!m.rows.length) {
+    body = '<p class="ob-empty">LINE訂單目前沒有單位為「箱」或「件」的品項</p>'
+      + '<button type="button" class="btn" style="width:100%;margin-top:12px" data-act="modal-cancel">關閉</button>';
+  } else {
+    const list = m.rows.map((r, i) => '<div class="ob-row' + (r.checked ? ' on' : '') + '">'
+      + '<button type="button" class="ob-check' + (r.checked ? ' on' : '') + '" data-act="lo-toggle" data-i="' + i + '" role="checkbox" aria-checked="' + (r.checked ? 'true' : 'false') + '" aria-label="匯入 ' + escapeHtml(r.text) + '">' + (r.checked ? '✓' : '') + '</button>'
+      + '<button type="button" class="ob-main" data-act="lo-toggle" data-i="' + i + '">'
+      + '<span class="ob-name">' + escapeHtml(r.text) + '<span class="ob-qty">×' + r.qty + '</span>' + (r.dup ? '<span class="ob-dup">已匯入</span>' : '') + (r.onBoard ? '<span class="ob-dup">批菜板已有</span>' : '') + '</span>'
+      + (r.note ? '<span class="ob-note">' + escapeHtml(r.note) + '</span>' : '')
+      + '</button>'
+      + '<button type="button" class="plan-purpose ob-purpose ' + r.purpose + '" data-act="lo-purpose" data-i="' + i + '" aria-label="' + escapeHtml(r.text) + ' 用途 ' + (r.purpose === 'delivery' ? '交貨' : '零賣') + '，點一下切換">' + (r.purpose === 'delivery' ? '交貨' : '零賣') + '</button>'
+      + '</div>').join('');
+    body = '<div class="ob-list" id="lo-list">' + list + '</div>'
+      + '<div class="sheet-actions">'
+      + '<button type="button" class="btn" data-act="modal-cancel">取消</button>'
+      + '<button type="button" class="btn primary" data-act="lo-confirm"' + (n ? '' : ' disabled') + '>確認匯入（' + n + ' 項）</button>'
+      + '</div>';
+  }
+  return '<div class="overlay" data-act="modal-cancel">'
+    + '<div class="sheet ob-sheet lo-sheet" data-stop="1">'
+    + '<h3>從LINE訂單匯入</h3>'
+    + '<p class="ob-head-sub">明日預計　' + escapeHtml(m.forDay) + (m.rows.length ? '　共 ' + m.rows.length + ' 項' : '') + '</p>'
+    + body
+    + '</div></div>';
+}
+
+function confirmLineOrdersImport() {
+  if (!modal || modal.type !== 'line-orders') return;
+  const cfg = lineOrdersConfig();
+  if (!cfg || lineOrdersRoomMismatch(cfg)) {
+    modal = null;
+    render();
+    toast(LINE_ORDERS_MISMATCH_MSG, 5000);
+    return;
+  }
+  const rows = modal.rows.filter((r) => r.checked);
+  if (!rows.length) return;
+  const forDay = modal.forDay;
+  const today = todayStr();
+  if (!Array.isArray(state.planItems)) state.planItems = [];
+  const snap = snapshotPlanItems();
+  for (const r of rows) {
+    state.planItems.push({
+      id: uid(),
+      text: r.text,
+      forDay,
+      done: false,
+      doneOn: '',
+      createdOn: today,
+      qty: r.qty,
+      doneBy: '',
+      lockCount: 0,
+      purpose: r.purpose === 'retail' ? 'retail' : 'delivery',
+      sourceId: r.sourceId
+    });
+  }
+  modal = null;
+  saveState();
+  offerPlanUndo(snap, '已從LINE訂單匯入 ' + rows.length + ' 項');
+  buzz(24);
+  render();
+}
+
 function renderSettings() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -11998,6 +12295,7 @@ function renderSettings() {
     </div>
     ${typeof renderSyncSettings === 'function' ? renderSyncSettings() : ''}
     ${renderOrderBoardSettings()}
+    ${renderLineOrdersSettings()}
     <div class="setting-block">
       <h2>舉牌顏色</h2>
       <div class="color-pick" style="grid-template-columns:1fr 1fr 1fr">
@@ -12153,6 +12451,7 @@ function renderModal() {
   if (!modal) return '';
   if (modal.type === 'sync-name' && typeof renderSyncNameModal === 'function') return renderSyncNameModal();
   if (modal.type === 'order-board') return renderOrderBoardModal();
+  if (modal.type === 'line-orders') return renderLineOrdersModal();
   if (modal.type === 'speed') return renderSpeedModal();
   if (modal.type === 'confirm') {
     return `<div class="overlay" data-act="modal-cancel">
@@ -13017,6 +13316,28 @@ function onClick(e) {
     case 'ob-confirm':
       confirmOrderBoardImport();
       break;
+    case 'lo-save':
+      saveLineOrdersConfig();
+      break;
+    case 'lo-clear':
+      clearLineOrdersConfig();
+      break;
+    case 'lo-import':
+      startLineOrdersImport();
+      break;
+    case 'lo-toggle': {
+      const r = modal && modal.type === 'line-orders' && modal.rows[Number(btn.dataset.i)];
+      if (r) { r.checked = !r.checked; render(); }
+      break;
+    }
+    case 'lo-purpose': {
+      const r = modal && modal.type === 'line-orders' && modal.rows[Number(btn.dataset.i)];
+      if (r) { r.purpose = r.purpose === 'delivery' ? 'retail' : 'delivery'; render(); }
+      break;
+    }
+    case 'lo-confirm':
+      confirmLineOrdersImport();
+      break;
     case 'settings':
       showSettings = !showSettings;
       if (showSettings) checkForUpdate(false);
@@ -13523,6 +13844,7 @@ function onInput(e) {
   const act = el.dataset.act;
   if (typeof handleSyncInput === 'function' && handleSyncInput(el, act)) return;
   if (act === 'ob-pin') { orderBoardPinDraft = el.value; return; }
+  if (act === 'lo-pin') { lineOrdersPinDraft = el.value; return; }
   if (act === 'item-search') {
     itemQuery = el.value;
     resetItemPickScroll = true;

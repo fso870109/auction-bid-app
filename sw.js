@@ -1,4 +1,4 @@
-const CACHE = 'auction-bid-v182';
+const CACHE = 'auction-bid-v183';
 const ASSETS = [
   './',
   './index.html',

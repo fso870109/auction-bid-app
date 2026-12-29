@@ -41,7 +41,7 @@ def run(b,p,iphone,hour):
  pg.route('**/order-board.gokidsouting-tw.workers.dev/**',handle)
  pg.goto(APP+'?t=%d'%id(pg),wait_until='domcontentloaded');pg.wait_for_timeout(1000)
  pg.evaluate("()=>{state.globalProgress=false;state.syncRoom='';state.planItems=[];localStorage.setItem('ty-auction-bid-order-board-v1',JSON.stringify({pin:'246810',boundRoom:''}));openPlan();render();}")
- ok(T+'version is v182',pg.evaluate("()=>APP_VERSION")=='v182',pg.evaluate("()=>APP_VERSION"))
+ ok(T+'version is v182 or later',int(pg.evaluate("()=>APP_VERSION")[1:])>=182,pg.evaluate("()=>APP_VERSION"))
  ok(T+'全體進度 off',pg.evaluate("()=>state.globalProgress") is False)
  ok(T+'clock and target days',pg.evaluate("(x)=>new Date().getHours()===x[0] && todayStr()===x[1] && planTargetDay('tomorrow')===x[2]",[hour,today,tomorrow]),pg.evaluate("()=>[new Date().getHours(),todayStr(),planTargetDay('tomorrow')]"))
  grid=pg.evaluate("""()=>{
