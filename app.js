@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v185';
+const APP_VERSION = 'v186';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
@@ -5804,6 +5804,7 @@ function columnInsertIndex(x) {
   return cols.length;
 }
 
+/* v186: keep active/visited zone grouping, but always sort numbers ascending within each zone. */
 function lotOrderTuple(lot, machineId, half) {
   const h = half || (lot && lot.half) || (state && state.currentHalf);
   const cur = currentOf(machineId, h);
@@ -5811,16 +5812,36 @@ function lotOrderTuple(lot, machineId, half) {
   const lotSer = seriesOf(lot.number, h);
   const segs = pathEntry(machineId, h).segs || [];
   if (curSer && lotSer && lotSer.key === curSer.key) {
-    const start = seriesStart(machineId, h, curSer) ?? curSer.lo;
-    return [0, seriesPos(lot.number, start, lotSer) ?? 0, lot.createdAt || 0];
+    return [0, Number(lot.number) || 0, lot.createdAt || 0];
   }
   const idx = lotSer ? segs.findIndex((s) => s.key === lotSer.key) : -1;
   if (idx >= 0) {
-    const seg = segs[idx];
-    const start = seg.start != null ? seg.start : (lotSer && lotSer.lo);
-    return [100 + idx, seriesPos(lot.number, start, lotSer) ?? 0, lot.createdAt || 0];
+    return [100 + idx, Number(lot.number) || 0, lot.createdAt || 0];
   }
   return [1000, Number(lot.number) || 0, lot.createdAt || 0];
+}
+
+function nextUpcomingLot(upcoming, machineId, half, cur) {
+  if (!upcoming || !upcoming.length) return null;
+  if (cur == null) return upcoming[0];
+  const curSer = seriesOf(cur, half);
+  if (!curSer) return upcoming[0];
+  const inCur = upcoming.filter((l) => {
+    const s = seriesOf(l.number, half);
+    return s && s.key === curSer.key;
+  });
+  if (!inCur.length) return upcoming[0];
+  const start = seriesStart(machineId, half, curSer) ?? curSer.lo;
+  let best = inCur[0];
+  let bestPos = seriesPos(best.number, start, curSer) ?? Infinity;
+  for (let i = 1; i < inCur.length; i++) {
+    const pos = seriesPos(inCur[i].number, start, curSer) ?? Infinity;
+    if (pos < bestPos) {
+      best = inCur[i];
+      bestPos = pos;
+    }
+  }
+  return best;
 }
 
 function compareLotOrder(a, b, machineId, half) {
@@ -11557,7 +11578,7 @@ function renderLive() {
       const upcoming = lots.filter(
         (l) => l.status === 'pending' && !l.secondMarket && (cur == null || !isPassed(l, cur))
       );
-      const next = upcoming[0] || null;
+      const next = nextUpcomingLot(upcoming, m.id, half, cur);
       const title = columnTitle(m, half);
       const waiting = cur == null;
       const curLabel = waiting ? '等待開始' : String(cur);
