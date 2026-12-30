@@ -98,7 +98,7 @@ def run(b,p,iphone,hour):
    };
    state.planItems=saved;return out;
  }""")
- exp={'targetSource':True,'targetName':True,'todaySource':True,'todayNameImported':True,
+ exp={'targetSource':True,'targetName':True,'todaySource':True,'todayNameImported':False,
       'todayNameManual':False,'todayNameOtherSource':False,'doneToday':False,'doneTarget':False,
       'yesterday':False,'later':False,'unrelatedToday':False}
  ok(T+'dedupe rules match specification',rules==exp,rules)

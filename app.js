@@ -2,11 +2,106 @@
 
 const STORAGE_KEY = 'ty-auction-bid-v1';
 const UNREADABLE_KEY = STORAGE_KEY + '-unreadable'; // v159: kept copy of saved data the app could not read
-const APP_VERSION = 'v184';
+const APP_VERSION = 'v185';
 var lastAutoUpdateCheck = 0;
 var updateInfo = { latest: '', checkedAt: 0, checkedLabel: '', busy: false };
 const PURCHASE_WINDOW_DAYS = 30;
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+/* v185: retain v184 catalog for LINE訂單, whose existing mappings must stay unchanged. */
+const CATALOG_BEFORE_V185 = typeof ITEM_CATALOG !== 'undefined' ? JSON.parse(JSON.stringify(ITEM_CATALOG)) : [];
+let usingCatalogBeforeV185 = false;
+
+/* v185 (Frank 12/30): 美白菇 and 綜合菇 (half 美白, half 鴻喜) are separate 上半場大宗 crops.
+   Runtime overlay; items-catalog.js and 鴻喜菇 stay unchanged. k = always visible, f = follows. */
+const CATALOG_ADDED_V185 = [
+  { n: '美白菇', l: '美白菇', g: '大宗', h: 'm', v: 0, k: 1, f: '鴻喜菇', s: [{ n: '美白菇', l: '美白菇', v: 0 }] },
+  { n: '綜合菇', l: '綜合菇', g: '大宗', h: 'm', v: 0, k: 1, f: '美白菇', s: [{ n: '綜合菇', l: '綜合菇', v: 0 }] },
+  { n: '白精靈菇', l: '白精靈菇', g: '大宗', h: 'm', v: 0, k: 1, f: '綜合菇', s: [{ n: '白精靈菇', l: '白精靈菇', v: 0 }] },
+  { n: '黑珍珠菇', l: '黑珍珠菇', g: '大宗', h: 'm', v: 0, k: 1, f: '白精靈菇', s: [{ n: '黑珍珠菇', l: '黑珍珠菇', v: 0 }] },
+  { n: '韓小菇', l: '韓小菇', g: '大宗', h: 'm', v: 0, k: 1, f: '黑珍珠菇', s: [{ n: '韓小菇', l: '韓小菇', v: 0 }] }
+];
+if (typeof ITEM_CATALOG !== 'undefined') {
+  let at = ITEM_CATALOG.findIndex((c) => c.n === '鴻喜菇' && c.h === 'm');
+  for (const crop of CATALOG_ADDED_V185) {
+    if (ITEM_CATALOG.some((c) => c.n === crop.n && c.h === crop.h)) continue;
+    if (at < 0) ITEM_CATALOG.push(crop);
+    else ITEM_CATALOG.splice(++at, 0, crop);
+  }
+}
+
+/* v185: display 苦瓜's existing varieties under the names Frank uses.
+   Official variety names and codes stay; old labels remain aliases. */
+if (typeof ITEM_CATALOG !== 'undefined') {
+  const bitter = ITEM_CATALOG.find((c) => c.n === '苦瓜');
+  if (bitter) {
+    for (const v of bitter.s || []) {
+      const label = v.n === '苦瓜-白大米' ? '白苦瓜' : (v.n === '苦瓜-青大米' ? '綠苦瓜' : '');
+      if (label && v.l !== label) {
+        v.a = [...new Set([...(v.a || []), v.l])];
+        v.l = label;
+      }
+    }
+  }
+}
+
+/* v185 (Frank 12/30): 結球萵 becomes its own 上半場水菜 crop 美生菜.
+   Keep the official market codes for price lookup. */
+const CATALOG_LETTUCE_CANON_V185 = {};
+let CATALOG_LETTUCE_V185 = null;
+if (typeof ITEM_CATALOG !== 'undefined') {
+  const parentIndex = ITEM_CATALOG.findIndex((c) => c.n === '萵苣菜' && c.h === 'm');
+  if (parentIndex >= 0 && !ITEM_CATALOG.some((c) => c.n === '美生菜')) {
+    const parent = ITEM_CATALOG[parentIndex];
+    const head = parent.s.find((v) => v.n === '萵苣菜-結球萵');
+    const imported = parent.s.find((v) => v.n === '萵苣菜-進口結球萵');
+    if (head) {
+      const aliases = ['結球萵', '結球萵苣', '萵苣菜-結球萵', '美生',
+        '萵苣菜 結球萵', '大陸妹 結球萵', '大陸妹-結球萵',
+        '萵苣菜 結球萵苣', '大陸妹 結球萵苣', '大陸妹-結球萵苣', '萵苣菜-結球萵苣'];
+      const vars = [{ n: '美生菜', l: '美生菜', v: head.v, c: head.c, a: aliases.slice() }];
+      for (const a of aliases) {
+        if (a !== '美生') CATALOG_LETTUCE_CANON_V185[a] = '美生菜';
+      }
+      if (imported) {
+        const ia = ['進口結球萵', '萵苣菜-進口結球萵', '萵苣菜 進口結球萵', '大陸妹 進口結球萵', '大陸妹-進口結球萵'];
+        vars.push({ n: '美生菜-進口', l: '進口', v: imported.v, imp: 1, c: imported.c, a: ia });
+        for (const a of ia) CATALOG_LETTUCE_CANON_V185[a] = '美生菜-進口';
+      }
+      CATALOG_LETTUCE_V185 = {
+        n: '美生菜', l: '美生菜', g: '水菜', h: 'm',
+        v: (head.v || 0) + (imported ? (imported.v || 0) : 0),
+        k: 1, f: '萵苣菜', s: vars, a: aliases
+      };
+      parent.s = parent.s.filter((v) => v !== head && v !== imported);
+      ITEM_CATALOG.splice(parentIndex + 1, 0, CATALOG_LETTUCE_V185);
+    }
+  }
+}
+
+/* v185: unambiguous variety names and new purple options. */
+if (typeof ITEM_CATALOG !== 'undefined') {
+  for (const [cropN, varN, alias] of [
+    ['萵苣菜', '萵苣菜-水耕', '水耕萵苣菜'],
+    ['菠菜', '菠菜-角葉', '角葉菠菜']
+  ]) {
+    const crop = ITEM_CATALOG.find((c) => c.n === cropN);
+    const v = crop && (crop.s || []).find((x) => x.n === varN);
+    if (v && !(v.a || []).includes(alias)) v.a = [...(v.a || []), alias];
+  }
+  for (const [cropN, label] of [['洋蔥', '紫洋蔥'], ['蘿蔔', '紫蘿蔔']]) {
+    const crop = ITEM_CATALOG.find((c) => c.n === cropN);
+    if (crop && !(crop.s || []).some((v) => v.l === label)) {
+      crop.s.push({ n: cropN + '-' + label, l: label, v: 0 });
+    }
+  }
+}
+
+/* v185: 大金 is the large whole pack of 金絲菇; retain 大包 in the saved plan text. */
+if (typeof ITEM_CATALOG !== 'undefined') {
+  const enoki = ITEM_CATALOG.find((c) => c.n === '金絲菇');
+  if (enoki && !(enoki.a || []).includes('金絲菇（大包）')) enoki.a = [...(enoki.a || []), '金絲菇（大包）'];
+}
 
 const HALVES = ['fruit', 'morning', 'afternoon'];
 const HALF_LABELS = { fruit: '水果', morning: '上半場', afternoon: '下半場' };
@@ -93,7 +188,7 @@ const ITEM_CANON_V85 = {
 function canonicalItemName(name) {
   const raw = String(name || '').trim();
   if (!raw) return '';
-  return ITEM_CANON_V85[raw] || raw;
+  return ITEM_CANON_V85[raw] || (!usingCatalogBeforeV185 && Object.prototype.hasOwnProperty.call(CATALOG_LETTUCE_CANON_V185, raw) ? CATALOG_LETTUCE_CANON_V185[raw] : '') || raw;
 }
 
 function findCropRaw(name, half) {
@@ -321,6 +416,14 @@ function isImportPotato(crop) {
 
 function itemSortVolume(crop) {
   /* v148: a hand-added button sorts right after the one it follows ("f", e.g. 包裝娃娃菜 → 大白菜). */
+  if (crop && crop.n === '綜合菇' && crop.f === '美白菇') {
+    const lead = typeof findCrop === 'function' ? findCrop('美白菇') : null;
+    if (lead && lead !== crop) return Math.max(0, itemSortVolume(lead) - 0.25);
+  }
+  if (crop && ((crop.n === '白精靈菇' && crop.f === '綜合菇') || (crop.n === '黑珍珠菇' && crop.f === '白精靈菇') || (crop.n === '韓小菇' && crop.f === '黑珍珠菇'))) {
+    const lead = typeof findCrop === 'function' ? findCrop(crop.f) : null;
+    if (lead && lead !== crop) return Math.max(0, itemSortVolume(lead) - 0.125);
+  }
   if (crop && crop.f) {
     const lead = typeof findCrop === 'function' ? findCrop(crop.f) : null;
     if (lead && lead !== crop && !lead.f) return Math.max(0, itemSortVolume(lead) - 0.5);
@@ -655,6 +758,17 @@ function variantMatchesQuery(v, q) {
 function pinnedPickerVariants(crop) {
   const out = [];
   if (!crop) return out;
+  if (!usingCatalogBeforeV185 && (crop.n === '洋蔥' || crop.n === '蘿蔔')) {
+    const added = (crop.s || []).find((v) => v.n === (crop.n === '洋蔥' ? '洋蔥-紫洋蔥' : '蘿蔔-紫蘿蔔'));
+    if (added) return significantVariants(crop).concat([added]);
+  }
+  if (crop.n === '苦瓜') {
+    for (const n of ['苦瓜-白大米', '苦瓜-青大米']) {
+      const v = (crop.s || []).find((x) => x.n === n);
+      if (v) out.push(v);
+    }
+    return out;
+  }
   if (crop.n === '絲瓜') {
     const main = (crop.s || []).find((v) => v.n === '絲瓜' && !v.imp);
     if (main) {
@@ -1360,6 +1474,8 @@ function normalizePlanItems(list) {
       lockCount: Number(raw.lockCount) || 0,
       purpose: raw.purpose === 'delivery' ? 'delivery' : 'retail'
     };
+    // v185: keep the import source across reloads so re-importing does not duplicate renamed items.
+    if (typeof raw.sourceId === 'string' && raw.sourceId) item.sourceId = raw.sourceId;
     // v136: keep the sync clocks, so a reload does not make an edit look older/newer than it is.
     if (Number(raw.updatedAt) > 0) item.updatedAt = Number(raw.updatedAt);
     if (raw.updatedBy) item.updatedBy = String(raw.updatedBy);
@@ -1480,6 +1596,11 @@ function findVariety(crop, name) {
 function resolvePlanName(name) {
   const n = String(name || '').trim();
   if (!n) return { level: 'exact', exact: '', crop: null, variety: null };
+  if (n === '玉米筍' && !usingCatalogBeforeV185) {
+    const corn = ITEM_CATALOG.find((c) => c.n === '玉米');
+    const baby = corn && (corn.s || []).find((v) => v.n === '玉米-玉米筍');
+    if (baby) return { level: 'variety', crop: corn, variety: baby };
+  }
   const cropExact = findCrop(n);
   if (cropExact && (cropExact.n === n || cropExact.l === n || (cropExact.a || []).includes(n))) {
     return { level: 'crop', crop: cropExact, variety: null };
@@ -1924,6 +2045,7 @@ const LEAFY_PEEL_VARIANT = {
   '芥藍芽': 'youngGreen',
   '萵苣菜-油麥菜': 'paleGreen',
   '萵苣菜-結球萵': 'white',
+  '美生菜': 'white',
   '萵苣菜-進口結球萵': 'white',
   '萵苣菜-本島圓葉': 'midGreen',
   '萵苣菜-本島尖葉': 'midGreen',
@@ -2013,6 +2135,11 @@ const BULK_PEEL_CROP = {
   '杏鮑菇': 'beige',
   '其他菇類': 'brown',
   '鴻喜菇': 'tan',
+  '美白菇': 'tan',
+  '綜合菇': 'tan',
+  '白精靈菇': 'tan',
+  '黑珍珠菇': 'tan',
+  '韓小菇': 'tan',
   '濕木耳': 'darkBrown',
   '木耳': 'darkBrown',
   '黑木耳': 'darkBrown',
@@ -4332,6 +4459,7 @@ function defaultState() {
     itemsMigratedV138: true,
     itemsMigratedV172: true,
     itemsMigratedV175: true,
+    itemsMigratedV185: true,
     dayCutoffHour: DEFAULT_DAY_CUTOFF_HOUR,
     lotsPerMin: DEFAULT_LOTS_PER_MIN,
     lotsPerMinAfternoon: AFTERNOON_LOTS_PER_MIN_DEFAULT,
@@ -4480,6 +4608,9 @@ function loadState() {
     }
     if (!saved.itemsMigratedV175) {
       migrateItemsV175(merged);
+    }
+    if (!saved.itemsMigratedV185) {
+      migrateItemsV185(merged);
     }
     for (const lot of merged.lots) {
       if (!['must', 'watch', 'skip'].includes(lot.priority)) lot.priority = 'watch';
@@ -6919,6 +7050,58 @@ function migrateItemsV175(merged) {
     if (to) p.text = to;
   }
   merged.itemsMigratedV175 = true;
+}
+
+/* v185: existing 自己輸入 美白菇 / 綜合菇 merge into the new catalog buttons.
+   Counts, use logs, lots, plans and history keep the same names and data. */
+function migrateItemsV185(merged) {
+  const names = new Set(CATALOG_ADDED_V185.map((c) => c.n));
+  names.add('美生菜');
+  names.add('結球萵');
+  names.add('結球萵苣');
+  const isNew = (n) => names.has(String(n || '').trim());
+  const byHalf = merged.customItemsByHalf;
+  if (byHalf && typeof byHalf === 'object') {
+    for (const half of Object.keys(byHalf)) {
+      const arr = byHalf[half];
+      if (!Array.isArray(arr)) continue;
+      // A custom button in another half moves to 上半場, together with its counts and use log.
+      if (half !== 'morning') {
+        const moving = new Set(arr.map((n) => String(n || '').trim()).filter((n) => names.has(n)));
+        if (moving.size) moveCustomsAndCounts(merged, half, 'morning', moving);
+      }
+      if (Array.isArray(byHalf[half])) byHalf[half] = byHalf[half].filter((n) => !isNew(n));
+      const morning = merged.customItemsByHalf.morning;
+      if (Array.isArray(morning)) merged.customItemsByHalf.morning = morning.filter((n) => !isNew(n));
+    }
+  }
+  const oldLettuce = ['結球萵', '結球萵苣', '萵苣菜-結球萵', '萵苣菜 結球萵', '大陸妹 結球萵'];
+  const mergeUsage = (counts, logs) => {
+    for (const from of oldLettuce) {
+      if (counts && typeof counts === 'object' && counts[from] != null) {
+        counts['美生菜'] = (Number(counts['美生菜']) || 0) + (Number(counts[from]) || 0);
+        delete counts[from];
+      }
+      if (logs && typeof logs === 'object' && Array.isArray(logs[from])) {
+        logs['美生菜'] = (Array.isArray(logs['美生菜']) ? logs['美生菜'] : []).concat(logs[from]);
+        delete logs[from];
+      }
+    }
+  };
+  mergeUsage(merged.itemCounts, null);
+  const countHalves = merged.itemCountsByHalf || {};
+  const logHalves = merged.itemUseLogByHalf || {};
+  for (const half of new Set([...Object.keys(countHalves), ...Object.keys(logHalves)])) {
+    mergeUsage(countHalves[half], logHalves[half]);
+  }
+  if (Array.isArray(merged.customItems)) merged.customItems = merged.customItems.filter((n) => !isNew(n));
+  if (merged.itemOrderByHalf && typeof merged.itemOrderByHalf === 'object') {
+    for (const groups of Object.values(merged.itemOrderByHalf)) {
+      if (!groups || typeof groups !== 'object') continue;
+      if (Array.isArray(groups['自己輸入'])) groups['自己輸入'] = groups['自己輸入'].filter((n) => !isNew(n));
+    }
+  }
+  merged.itemsMigratedV185 = true;
 }
 
 function migrateItemsV108(merged) {
@@ -11695,6 +11878,71 @@ const ORDER_BOARD_NAME_MAP = {
   '紅蘿': '胡蘿蔔',
   '綠花': '青花菜',
   '白花': '花椰菜',
+  '綠苦': '綠苦瓜',
+  '大A': '大陸妹',
+  '地散': '地瓜葉',
+  '卦菜': '芥菜',
+  '金針': '金絲菇',
+  '麻猴': '猴頭菇',
+  '白花筍': '芥藍芽',
+  '馬鈴': '馬鈴薯',
+  /* v185: 批菜板 only; LINE訂單 keeps the previous 11 mappings. */
+  '香': '香菜',
+  '大瓜': '大黃瓜',
+  '芹': '芹菜',
+  '白芹': '芹菜',
+  '西芹': '西洋芹菜',
+  '韭': '韭菜',
+  '韭黃': '韭菜黃',
+  '大辣': '辣椒',
+  '小辣': '辣椒',
+  '糯米': '糯米椒',
+  '紅蔥': '紅蔥頭',
+  '青莧': '莧菜',
+  '水空': '水蕹菜',
+  '龍鬚': '龍鬚菜',
+  '蚵白': '蚵仔白',
+  '芥蘭': '芥藍',
+  '卦仁': '芥菜仁',
+  '紫高麗': '紫高麗菜',
+  '白苦': '白苦瓜',
+  '小蘆': '蘆筍',
+  '削蘆': '蘆筍',
+  '大蘆': '蘆筍',
+  '長豆': '菜豆',
+  '蒲瓜': '蒲仔',
+  '平蒲': '蒲仔',
+  '箭筍': '箭竹筍',
+  '麻筍': '麻竹筍',
+  '栗南': '南瓜',
+  '水果椒': '水果彩椒',
+  '巴西里': '巴西利',
+  '豆芽': '綠豆芽',
+  '嫩豆芽': '綠豆芽',
+  '美生': '美生菜',
+  '雙色': '綜合菇',
+  '美白': '美白菇',
+  '黑美人': '黑美人菇',
+  '玉筍': '玉米筍',
+  '地葉': '地瓜葉',
+  '水A': '水耕萵苣菜',
+  '山菠': '角葉菠菜',
+  '山東白': '包頭蓮',
+  '紫蔥': '紫洋蔥',
+  '紫蘿': '紫蘿蔔',
+  '山茘': '山茼蒿',
+  '山茼': '山茼蒿',
+  '白精': '白精靈菇',
+  '黑珍': '黑珍珠菇',
+  '大金': '金絲菇（大包）',
+  '韓小': '韓小菇'
+};
+
+/* v185: preserve LINE訂單 results from before the additional 批菜板 mappings. */
+const LINE_ORDERS_LEGACY_BOARD_MAP = {
+  '紅蘿': '胡蘿蔔',
+  '綠花': '青花菜',
+  '白花': '花椰菜',
   '綠苦': '苦瓜',
   '大A': '大陸妹',
   '地散': '地瓜葉',
@@ -11705,10 +11953,70 @@ const ORDER_BOARD_NAME_MAP = {
   '馬鈴': '馬鈴薯'
 };
 
-function orderBoardPlanText(raw) {
+let catalogBeforeV185GridCache = null;
+function withCatalogBeforeV185(fn) {
+  const current = ITEM_CATALOG.slice();
+  const currentGrid = orderBoardLabelCache;
+  const currentMemo = { crop: itemLookupMemo.crop, key: itemLookupMemo.key, disp: itemLookupMemo.disp };
+  try {
+    ITEM_CATALOG.splice(0, ITEM_CATALOG.length, ...CATALOG_BEFORE_V185);
+    usingCatalogBeforeV185 = true;
+    orderBoardLabelCache = catalogBeforeV185GridCache;
+    itemLookupMemo.crop = new Map();
+    itemLookupMemo.key = new Map();
+    itemLookupMemo.disp = new Map();
+    return fn();
+  } finally {
+    catalogBeforeV185GridCache = orderBoardLabelCache;
+    ITEM_CATALOG.splice(0, ITEM_CATALOG.length, ...current);
+    usingCatalogBeforeV185 = false;
+    orderBoardLabelCache = currentGrid;
+    itemLookupMemo.crop = currentMemo.crop;
+    itemLookupMemo.key = currentMemo.key;
+    itemLookupMemo.disp = currentMemo.disp;
+  }
+}
+
+function orderBoardPlanTextLegacy(raw) {
   const original = String(raw || '').trim().replace(/\s+/g, ' ');
   if (!original) return '';
-  if (Object.prototype.hasOwnProperty.call(ORDER_BOARD_NAME_MAP, original)) return ORDER_BOARD_NAME_MAP[original];
+  if (Object.prototype.hasOwnProperty.call(LINE_ORDERS_LEGACY_BOARD_MAP, original)) return LINE_ORDERS_LEGACY_BOARD_MAP[original];
+  const canon = canonicalItemName(original) || original;
+  const { labels, entries } = orderBoardGridEntries();
+  if (labels.has(original)) return original;
+  if (labels.has(canon)) return canon;
+  const res = resolvePlanName(canon);
+  if (res && res.level !== 'exact' && res.crop) {
+    if (res.level === 'variety' && res.variety) {
+      const vl = res.variety.l || res.variety.n;
+      if (vl && vl !== '其他') return vl;
+    }
+    return res.crop.l || res.crop.n || original;
+  }
+  if (canon.length >= 2) {
+    const byCrop = new Map();
+    for (const e of entries) {
+      if (!e.keys.some((k) => String(k).startsWith(canon))) continue;
+      if (!byCrop.has(e.cropKey)) byCrop.set(e.cropKey, []);
+      byCrop.get(e.cropKey).push(e);
+    }
+    if (byCrop.size === 1) {
+      const hits = [...byCrop.values()][0];
+      const cropHit = hits.find((e) => !e.variety);
+      if (cropHit) return cropHit.cropLabel;
+      const labs = [...new Set(hits.map((e) => e.lab))];
+      if (labs.length === 1) return labs[0];
+      return hits[0].cropLabel;
+    }
+  }
+  return original;
+}
+
+function orderBoardPlanText(raw, nameMap = ORDER_BOARD_NAME_MAP) {
+  const original = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!original) return '';
+  if (nameMap === LINE_ORDERS_LEGACY_BOARD_MAP) return withCatalogBeforeV185(() => orderBoardPlanTextLegacy(original));
+  if (Object.prototype.hasOwnProperty.call(nameMap, original)) return nameMap[original];
   const canon = canonicalItemName(original) || original;
   const { labels, entries } = orderBoardGridEntries();
   if (labels.has(original)) return original;
@@ -11750,7 +12058,7 @@ function orderBoardNormKey(text) {
   return String(text || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-function orderBoardAlreadyImported(text, sourceId, forDay) {
+function orderBoardAlreadyImported(text, sourceId, forDay, legacyText) {
   const key = orderBoardNormKey(text);
   const today = todayStr();
   return (state.planItems || []).some((p) => {
@@ -11759,10 +12067,14 @@ function orderBoardAlreadyImported(text, sourceId, forDay) {
     const sameDay = day === String(forDay || '');
     /* v182: before 15:00, promoteMisfiledTomorrowPlans() moves imported 明日 items to today. */
     const isToday = day === today;
-    if (sourceId && p.sourceId && p.sourceId === sourceId && (sameDay || isToday)) return true;
-    if (sameDay || (isToday && String(p.sourceId || '').startsWith('ob:'))) {
-      return orderBoardNormKey(p.text) === key;
+    /* v185: different 批菜板 items may map to the same name; identify 批菜板 imports by source only. */
+    if (String(p.sourceId || '').startsWith('ob:')) {
+      return !!sourceId && p.sourceId === sourceId && (sameDay || isToday);
     }
+    if (sourceId && p.sourceId && p.sourceId === sourceId && (sameDay || isToday)) return true;
+    /* v185: earlier versions dropped sourceId on reload; recognise those items by their previous name. */
+    if (legacyText && !p.sourceId && (sameDay || isToday) && orderBoardNormKey(p.text) === orderBoardNormKey(legacyText)) return true;
+    if (sameDay) return orderBoardNormKey(p.text) === key;
     return false;
   });
 }
@@ -11855,7 +12167,8 @@ async function startOrderBoardImport() {
     if (String(it.item).trim() !== text) bits.push('批菜板：' + String(it.item).trim());
     if (it.note) bits.push(String(it.note));
     if (qtyBad && String(it.qtyRaw || '').trim()) bits.push('原數量 ' + String(it.qtyRaw).trim());
-    const dup = orderBoardAlreadyImported(text, sourceId, forDay);
+    const previousText = orderBoardPlanText(it.item, LINE_ORDERS_LEGACY_BOARD_MAP);
+    const dup = orderBoardAlreadyImported(text, sourceId, forDay, previousText !== text ? previousText : '');
     return { text, sourceId, qty: orderBoardQty(it), note: bits.join('・'), dup, checked: !dup, purpose: 'retail' };
   });
   modal = {
@@ -12041,7 +12354,7 @@ function lineOrdersPlanText(raw) {
   if (!original) return '';
   if (Object.prototype.hasOwnProperty.call(LINE_ORDERS_NAME_MAP, original)) return LINE_ORDERS_NAME_MAP[original];
   if (original === '美生菜') return '美生菜';
-  return orderBoardPlanText(original);
+  return orderBoardPlanText(original, LINE_ORDERS_LEGACY_BOARD_MAP);
 }
 
 function lineOrdersQty(it) {

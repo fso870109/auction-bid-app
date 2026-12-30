@@ -270,6 +270,8 @@
       if (tomb && tomb >= ts && tomb >= (Number(item.updatedAt) || 0)) return { applied: false, flash: null };
       const prev = snap.planItems[item.id];
       const merged = mergeRecord(prev, item, PLAN_FIELDS);
+      /* v185: sourceId is immutable import metadata; keep whichever copy has it. */
+      if (merged && !merged.sourceId && typeof item.sourceId === 'string' && item.sourceId) merged.sourceId = item.sourceId;
       const changed = fieldsChanged(prev, merged, PLAN_FIELDS);
       snap.planItems[item.id] = merged;
       if (tomb && Math.max(ts, Number(merged.updatedAt) || 0) > tomb) delete snap.tombstones.plan[item.id];
